@@ -2051,7 +2051,10 @@ class TransactionSignatureChecker implements SignatureChecker {
       // ECDSA tx-format: DER sig (variable) + 1-byte sighash
       const rawSig = signature.slice(0, signature.length - 1)
 
-      // Compute the sighash for this input
+      // Compute the sighash for this input. While the ADR 004 chain-anchor
+      // rules are active the signature commits the transaction's chain
+      // anchor (Transaction.chainAnchor / sign options), so verification
+      // must fold the same anchor into the digest.
       const subscript = Script.fromBuffer(scriptCode)
       const sighashBuf = computeSighash(
         this.tx,
@@ -2069,6 +2072,9 @@ class TransactionSignatureChecker implements SignatureChecker {
               executedScriptHash: execdata.executedScriptHash,
               codeseparatorPos: execdata.codeseparatorPos,
             },
+        typeof this.tx?.getChainAnchor === 'function'
+          ? this.tx.getChainAnchor()
+          : null,
       )
 
       return this.verifySignature(rawSig, publicKey, sighashBuf)

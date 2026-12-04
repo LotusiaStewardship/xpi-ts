@@ -757,6 +757,18 @@ describe('signing under the chain anchor', () => {
     )
   })
 
+  it('verifies an anchored spend through tx.verify() (Interpreter)', () => {
+    const { key, tx } = makeSpend()
+    tx.sign(key, ALL | FORKID, 'ecdsa', { chainAnchor: ANCHOR_HEX })
+    // The Interpreter folds the transaction's own chain anchor into the
+    // digest, exactly like the node's script verification.
+    assert.equal(tx.verify(), true)
+    // Overwriting the state with a different anchor breaks the
+    // signatures, so the same tx fails verification.
+    tx.chainAnchor(TESTNET_CHAIN_ANCHOR_HEX)
+    assert.notEqual(tx.verify(), true)
+  })
+
   it('keeps getChainAnchor unset by default and copyable', () => {
     const { tx } = makeSpend()
     assert.equal(tx.getChainAnchor(), null)
