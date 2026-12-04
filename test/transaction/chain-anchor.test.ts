@@ -26,6 +26,10 @@ import {
   BN,
   Input,
   MAINNET_CHAIN_ANCHOR_HEX,
+  REGTEST_CHAIN_ANCHOR_HEIGHT,
+  REGTEST_CHAIN_ANCHOR_HEX,
+  TESTNET_CHAIN_ANCHOR_HEIGHT,
+  TESTNET_CHAIN_ANCHOR_HEX,
   Output,
   PrivateKey,
   SIGHASH_SINGLE_BUG,
@@ -759,5 +763,77 @@ describe('signing under the chain anchor', () => {
     tx.chainAnchor(ANCHOR_HEX)
     const copy = Transaction.shallowCopy(tx)
     assert.deepEqual(copy.getChainAnchor(), chainAnchorToInternal(ANCHOR_HEX))
+  })
+})
+
+// ─── Per-network anchor constants ─────────────────────────────────
+
+describe('per-network chain anchor constants', () => {
+  it('pins the testnet anchor to the testnet genesis block', () => {
+    // lotusd/src/chainparams.cpp, testnet consensus.hashGenesisBlock assert.
+    assert.equal(TESTNET_CHAIN_ANCHOR_HEIGHT, 0)
+    assert.equal(TESTNET_CHAIN_ANCHOR_HEX,
+      '00000000080a6c9633aae9d24b9acda10d7e6b028e7aa714069798d18ca7bad1')
+  })
+
+  it('pins the regtest anchor to the regtest genesis block', () => {
+    // lotusd/src/chainparams.cpp, regtest consensus.hashGenesisBlock assert.
+    assert.equal(REGTEST_CHAIN_ANCHOR_HEIGHT, 0)
+    assert.equal(REGTEST_CHAIN_ANCHOR_HEX,
+      '106050de32db2a668422cc34aa0f96d739d4189b8e5d6e763deeca527bba9c9f')
+  })
+
+  it('keeps each network anchor distinct and 32 bytes', () => {
+    const anchors = [
+      MAINNET_CHAIN_ANCHOR_HEX,
+      TESTNET_CHAIN_ANCHOR_HEX,
+      REGTEST_CHAIN_ANCHOR_HEX,
+    ]
+    assert.equal(new Set(anchors).size, 3)
+    for (const anchor of anchors) {
+      assert.equal(Buffer.from(anchor, 'hex').length, 32)
+      // Display-order hex accepted by chainAnchorToInternal end to end.
+      assert.equal(
+        chainAnchorToInternal(anchor).toString('hex'),
+        Buffer.from(anchor, 'hex').reverse().toString('hex'),
+      )
+    }
+  })
+
+  it('signs and verifies end to end under the testnet anchor', () => {
+    const key = new PrivateKey(Buffer.from('55'.repeat(32), 'hex'), 'regtest')
+    const prevScript = Script.fromAddress(
+      Address.fromPublicKey(key.publicKey, 'regtest'),
+    )
+    const tx = new Transaction()
+    tx.version = 2
+    tx.addInput(
+      new Input({
+        prevTxId: Buffer.from(PREV_TXID_HEX, 'hex'),
+        outputIndex: 0,
+        sequenceNumber: 0xffffffff,
+        script: Script.empty(),
+        output: new Output({
+          satoshis: INPUT_AMOUNT,
+          script: prevScript,
+        }),
+      }),
+    )
+    tx.to(key.toAddress('regtest'), 90000000)
+    tx.addSplitMarker()
+    tx.sign(key, Signature.SIGHASH_ALL | Signature.SIGHASH_FORKID, 'ecdsa', {
+      chainAnchor: TESTNET_CHAIN_ANCHOR_HEX,
+    })
+    assert.ok(
+      tx.verifySignature(
+        Signature.fromTxFormat(
+          Buffer.from(tx.inputs[0].script.chunks[0].buf!),
+        ),
+        key.publicKey,
+        0,
+        prevScript,
+        new BN(INPUT_AMOUNT),
+      ),
+    )
   })
 })

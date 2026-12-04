@@ -138,3 +138,46 @@ export const MAINNET_CHAIN_ANCHOR_HEIGHT = 1428771
  */
 export const MAINNET_CHAIN_ANCHOR_HEX =
   '00000000004111e12901565a58cf742179df60679dba1c47696ba0cff0f6927c'
+
+/**
+ * The block height of the ADR 004 chain anchor on testnet.
+ *
+ * Height 1,428,771 does not exist on testnet, so the chain anchor is
+ * testnet's genesis block, exactly as the node resolves it from the block
+ * index.
+ *
+ * Reference: lotusd/src/chainparams.cpp (CChainParams::CChainParams,
+ * testnet consensus.chainAnchorHeight)
+ */
+export const TESTNET_CHAIN_ANCHOR_HEIGHT = 0
+
+/**
+ * The Lotusia testnet chain anchor (ADR 004, rule 2): the block hash at
+ * {@link TESTNET_CHAIN_ANCHOR_HEIGHT} — the testnet genesis block — in
+ * display (RPC) order.
+ *
+ * Reference: lotusd/src/chainparams.cpp (testnet consensus.hashGenesisBlock)
+ */
+export const TESTNET_CHAIN_ANCHOR_HEX =
+  '00000000080a6c9633aae9d24b9acda10d7e6b028e7aa714069798d18ca7bad1'
+
+/**
+ * The block height of the ADR 004 chain anchor on regtest.
+ *
+ * Height 1,428,771 does not exist on regtest either, so the chain anchor is
+ * regtest's genesis block, exactly as the node resolves it from the block
+ * index.
+ *
+ * Reference: lotusd/src/chainparams.cpp (regtest consensus.chainAnchorHeight)
+ */
+export const REGTEST_CHAIN_ANCHOR_HEIGHT = 0
+
+/**
+ * The Lotusia regtest chain anchor (ADR 004, rule 2): the block hash at
+ * {@link REGTEST_CHAIN_ANCHOR_HEIGHT} — the regtest genesis block — in
+ * display (RPC) order.
+ *
+ * Reference: lotusd/src/chainparams.cpp (regtest consensus.hashGenesisBlock)
+ */
+export const REGTEST_CHAIN_ANCHOR_HEX =
+  '106050de32db2a668422cc34aa0f96d739d4189b8e5d6e763deeca527bba9c9f'
