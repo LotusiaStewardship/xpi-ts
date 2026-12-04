@@ -632,6 +632,30 @@ describe('split marker output', () => {
     assert.ok(!isSplitMarkerScriptBuffer(Buffer.alloc(25)))
   })
 
+  it('computes the txid of a marker transaction like the node', () => {
+    // Golden from lotusd regtest (DEV-457 acceptance): a signed transaction
+    // spending a coinbase, carrying the marker last, accepted by a node
+    // with the rules active. The chain's txid excludes scriptSigs, so the
+    // value pins only the merkle scheme and the marker's value bytes.
+    const goldenRaw =
+      '0200000001d23649b4fcaf89ba70b1d922cab290e90e7c1a783d4ed796e14ffecbbf13c0d4' +
+      '010000006b483045022100ffafebd79e30464d068bb1f77a7e8f4c2b8e6fc8552c50859b72' +
+      '74a4e514e2e8022035524ef4b3a670bc02aef4f045e8258444e36881794c9dabf67cfe00f3' +
+      'e49f5341210381aaadc8a5e83f4576df823cf22a5b1969cf704a0d5f6f68bd757410c9917a' +
+      'acffffffff0340420f00000000001976a914fdf02ed2fb703ed7530b18350b0472a07f3cdb' +
+      '6488acb0df6f0f000000001976a914fdf02ed2fb703ed7530b18350b0472a07f3cdb6488ac' +
+      'feffffffffffffff1976a9143cef0aa1e78a891f8aa34e08831605e085fbc67488ac00000000'
+    const tx = new Transaction(Buffer.from(goldenRaw, 'hex'))
+    assert.equal(
+      tx.txid,
+      'c8b60aad4bc42889b0532e5976a9fef43605633a8881a20f4ec71b2924ae34ab',
+    )
+    // And the vector fixture decodes with the marker last.
+    const decoded = new Transaction(tx.toBuffer())
+    assert.ok(decoded.outputs[decoded.outputs.length - 1].isSplitMarker())
+    assert.equal(decoded.txid, tx.txid)
+  })
+
   it('does not treat the SIGHASH_SINGLE bug constant as a marker escape', () => {
     // The legacy SIGHASH_SINGLE out-of-range digest is unrelated to the
     // marker; a sanity check that negative-value refusals do not touch it.

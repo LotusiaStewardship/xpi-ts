@@ -475,11 +475,10 @@ export class Transaction {
 
     for (let i = 0; i < this.outputs.length; i++) {
       const output = this.outputs[i]
-      // The output hash is calculated by hashing the output data
-      const writer = new BufferWriter()
-      writer.writeUInt64LEBN(new BN(output.satoshis))
-      writer.writeVarLengthBuffer(output.scriptBuffer)
-      const hash = Hash.sha256sha256(writer.toBuffer())
+      // The output hash is calculated by hashing the serialized output;
+      // Output serialization carries the split marker's -2 value as
+      // two's-complement little-endian int64 (ADR 004, rule 1).
+      const hash = Hash.sha256sha256(output.toBuffer())
       hashes.push(hash)
     }
 
