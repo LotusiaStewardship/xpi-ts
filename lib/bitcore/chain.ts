@@ -116,3 +116,25 @@ export function resolveForkId(
       `and ${CHAIN_FORK_ID_HEX} (${CHAIN_FORK_ID}) verify on this chain`,
   )
 }
+
+/**
+ * The block height of the ADR 004 chain anchor on mainnet.
+ *
+ * Reference: lotusd/src/chainparams.cpp (consensus.chainAnchorHeight)
+ */
+export const MAINNET_CHAIN_ANCHOR_HEIGHT = 1428771
+
+/**
+ * The Lotusia mainnet chain anchor (ADR 004, rule 2): the block hash at
+ * {@link MAINNET_CHAIN_ANCHOR_HEIGHT}, in display (RPC) order.
+ *
+ * While the ADR 004 rules are active every signature preimage ends with this
+ * hash's 32 raw bytes in internal byte order (the reverse of this display
+ * form). Signers hold the anchor as a network constant exactly like the fork
+ * id: it is observed from the chain, never guessed from the wall clock, and
+ * an offline library cannot know it without being told.
+ *
+ * Reference: lotusd/src/consensus/chain_anchor.h
+ */
+export const MAINNET_CHAIN_ANCHOR_HEX =
+  '00000000004111e12901565a58cf742179df60679dba1c47696ba0cff0f6927c'

@@ -14,7 +14,11 @@ import { PrivateKey } from '../privatekey'
 import { PublicKey } from '../publickey'
 import { Transaction } from './transaction'
 import { Input } from './input'
-import { CHAIN_FORK_ID, CHAIN_FORK_ID_HEX, type ForkId } from '../chain'
+import {
+  CHAIN_FORK_ID,
+  CHAIN_FORK_ID_HEX,
+  type ForkId,
+} from '../chain'
 import type { Buffer } from 'buffer/'
 
 export interface TransactionLike {
@@ -70,6 +74,79 @@ const NULL_HASH = BufferUtil.from(
   '0000000000000000000000000000000000000000000000000000000000000000',
   'hex',
 )
+
+/**
+ * The refusal signers must report for a disallowed signature hash type
+ * while the chain anchor rule (ADR 004, rule 3) is active. The wording
+ * matches lotusd's CHAIN_ANCHOR_SIGHASH_REFUSAL so wallet, node and library
+ * errors name the same rule.
+ *
+ * Reference: lotusd/src/consensus/chain_anchor.h
+ */
+export const CHAIN_ANCHOR_SIGHASH_REFUSAL =
+  'SIGHASH_NONE and SIGHASH_SINGLE are refused by the chain anchor rule ' +
+  '(ADR 004): signatures must use SIGHASH_ALL while the split marker rules ' +
+  'are active'
+
+/**
+ * Normalize a chain anchor to the 32 raw bytes appended to a signature
+ * preimage (ADR 004, rule 2).
+ *
+ * Accepted forms:
+ * - a hex string: the anchor block hash in display (RPC) order, as signers
+ *   hold it as a network constant (`MAINNET_CHAIN_ANCHOR_HEX`); it is
+ *   reversed to internal byte order here
+ * - a 32-byte Buffer: the raw bytes appended to the preimage, in internal
+ *   byte order (already normalized; passing the output of this function
+ *   back is a no-op)
+ *
+ * `null`/`undefined` mean the ADR 004 rules are not active: preimages stay
+ * byte-identical to ADR 003.
+ *
+ * Reference: lotusd/src/consensus/chain_anchor.h (GetChainAnchorBlockHash)
+ */
+export function chainAnchorToInternal(
+  chainAnchor: Buffer | string | null | undefined,
+): Buffer | null {
+  if (chainAnchor === null || chainAnchor === undefined) {
+    return null
+  }
+  let anchor: Buffer
+  if (typeof chainAnchor === 'string') {
+    anchor = BufferUtil.from(chainAnchor, 'hex')
+  } else if (BufferUtil.isBuffer(chainAnchor)) {
+    anchor = chainAnchor
+  } else {
+    throw new Error(
+      'chainAnchor must be a 32-byte buffer or a display-order hex string',
+    )
+  }
+  if (anchor.length !== 32) {
+    throw new Error(
+      `chainAnchor must be 32 bytes, got ${anchor.length}`,
+    )
+  }
+  if (typeof chainAnchor === 'string') {
+    // Display (RPC) order; the preimage carries internal byte order.
+    return BufferUtil.from(anchor).reverse()
+  }
+  return anchor
+}
+
+/**
+ * Whether a sighash type is refused while the chain anchor rule (ADR 004,
+ * rule 3) is active: NONE and SINGLE, with or without ANYONECANPAY, for
+ * every algorithm.
+ *
+ * Reference: lotusd/src/consensus/chain_anchor.h (ChainAnchorRuleRefusesSigHash)
+ */
+export function chainAnchorRuleRefusesSigHash(sighashType: number): boolean {
+  const baseType = sighashType & 0x1f
+  return (
+    baseType === Signature.SIGHASH_NONE ||
+    baseType === Signature.SIGHASH_SINGLE
+  )
+}
 
 // Sighash algorithm mask (bits 5-6 determine the algorithm)
 // From lotusd/src/script/sighashtype.h — canonical constant on Signature class
@@ -164,6 +241,7 @@ function sighashForLotus(
   spentOutputs: Output[],
   executedScriptHash?: Buffer,
   codeseparatorPos: number = 0xffffffff,
+  chainAnchor?: Buffer | null,
 ): Buffer {
   Preconditions.checkArgument(
     spentOutputs.length === transaction.inputs.length,
@@ -294,6 +372,13 @@ function sighashForLotus(
   // 10. Locktime
   writer.writeUInt32LE(transaction.nLockTime || 0)
 
+  // 11. ADR 004, rule 2: the preimage ends with the validating chain's
+  // anchor block hash in internal byte order, taproot exec data included.
+  // A null anchor leaves the ADR 003 preimage untouched.
+  if (chainAnchor) {
+    writer.write(chainAnchor)
+  }
+
   // Final hash -- DO NOT REVERSE BYTES
   return Hash.sha256sha256(writer.toBuffer())
 }
@@ -307,6 +392,7 @@ function sighashForForkId(
   inputNumber: number,
   subscript: Script,
   satoshisBN: BN,
+  chainAnchor?: Buffer | null,
 ): Buffer {
   const input = transaction.inputs[inputNumber]
   Preconditions.checkArgument(
@@ -368,6 +454,13 @@ function sighashForForkId(
   // Sighash type
   writer.writeUInt32LE(sighashType >>> 0)
 
+  // ADR 004, rule 2: the preimage ends with the validating chain's anchor
+  // block hash in internal byte order. A null anchor leaves the ADR 003
+  // preimage untouched.
+  if (chainAnchor) {
+    writer.write(chainAnchor)
+  }
+
   const buf = writer.toBuffer()
   const hash = Hash.sha256sha256(buf)
   // DO NOT read these bytes in reverse
@@ -383,6 +476,7 @@ function sighashLegacy(
   sighashType: number,
   inputNumber: number,
   subscript: Script,
+  chainAnchor?: Buffer | null,
 ): Buffer {
   const input = transaction.inputs[inputNumber]
 
@@ -438,6 +532,13 @@ function sighashLegacy(
   // Sighash type
   writer.writeUInt32LE(sighashType)
 
+  // ADR 004, rule 2: the preimage ends with the validating chain's anchor
+  // block hash in internal byte order. A null anchor leaves the ADR 003
+  // preimage untouched.
+  if (chainAnchor) {
+    writer.write(chainAnchor)
+  }
+
   return getHash(writer)
 }
 
@@ -452,13 +553,30 @@ function sighashLegacy(
  * Note: SIGHASH_LOTUS requires spent outputs for all inputs to be available
  * in the transaction.spentOutputs property.
  *
+ * ADR 004: passing a `chainAnchor` opts this signature into the split
+ * marker rules (rules 2 and 3): the anchor's 32 raw bytes end every
+ * preimage (legacy, BIP143 and LOTUS, taproot exec-data path included),
+ * and SIGHASH_NONE / SIGHASH_SINGLE are refused. Omitting it — the
+ * default — leaves every preimage byte-identical to ADR 003. The anchor is
+ * signing policy the caller holds as a network constant, exactly like the
+ * fork id: this offline library never guesses activation from the wall
+ * clock.
+ *
+ * Reference: lotusd/src/script/interpreter.cpp (SignatureHash)
+ * Reference: lotusd/src/consensus/chain_anchor.h
+ *
  * @param transaction - The transaction being signed (must have spentOutputs for LOTUS)
  * @param sighashType - Signature hash type flags
  * @param inputNumber - Index of input being signed
  * @param subscript - Script being executed/signed
  * @param satoshisBN - Value of output being spent (required for FORKID/LOTUS)
  * @param flags - Script validation flags
+ * @param execData - SIGHASH_LOTUS execution context
+ * @param chainAnchor - ADR 004 chain anchor: a display-order hex string or
+ *   32-byte internal-order buffer; null/undefined keeps ADR 003 preimages
  * @returns 32-byte signature hash
+ * @throws Error if the chain anchor rule is active and the sighash type is
+ *   SIGHASH_NONE or SIGHASH_SINGLE
  */
 function sighash(
   transaction: TransactionLike,
@@ -468,9 +586,21 @@ function sighash(
   satoshisBN?: BN,
   flags?: number,
   execData?: LotusExecutionData | null,
+  chainAnchor?: Buffer | string | null,
 ): Buffer {
   if (flags === undefined) {
     flags = DEFAULT_SIGN_FLAGS_CONST
+  }
+
+  // ADR 004, rules 2 and 3: the anchor gate. An anchor present means the
+  // rules are active: NONE and SINGLE are refused here, at the single
+  // dispatch both signing and verifying go through, and every serializer
+  // below ends its preimage with the anchor. Reference: lotusd
+  // SignatureHash() fetches the anchor at this same point and refuses the
+  // same base types.
+  const anchor = chainAnchorToInternal(chainAnchor)
+  if (anchor && chainAnchorRuleRefusesSigHash(sighashType)) {
+    throw new Error(CHAIN_ANCHOR_SIGHASH_REFUSAL)
   }
 
   // Copy transaction
@@ -527,6 +657,7 @@ function sighash(
       spentOutputs,
       lotusExecData?.executedScriptHash,
       lotusExecData?.codeseparatorPos,
+      anchor,
     )
   }
 
@@ -541,6 +672,7 @@ function sighash(
       inputNumber,
       subscript,
       satoshisBN!,
+      anchor,
     )
   }
 
@@ -610,6 +742,13 @@ function sighash(
     .writeUInt32LE(sighashType >>> 0)
     .toBuffer()
 
+  // ADR 004, rule 2: the legacy preimage ends with the anchor too.
+  if (anchor) {
+    const legacyWriter = new BufferWriter().write(buf).write(anchor)
+    const legacyHash = Hash.sha256sha256(legacyWriter.toBuffer())
+    return new BufferReader(legacyHash).readReverse(32)
+  }
+
   const hash = Hash.sha256sha256(buf)
   // Reverse the hash bytes here because Bitcoin sighash and signature logic expect little-endian order.
   // This is a legacy convention from Satoshi's original implementation, where hashes are often displayed
@@ -638,8 +777,12 @@ function sighash(
  * @param signingMethod - 'ecdsa' (default) or 'schnorr'
  * @param execData - SIGHASH_LOTUS execution context; omit for plain scripts,
  *   pass `null` for the taproot key path
+ * @param chainAnchor - ADR 004 chain anchor (opts into rules 2 and 3); omit
+ *   for ADR 003 preimages
  * @returns Signature object with nhashtype set
  * @throws Error if SIGHASH_LOTUS is used without transaction.spentOutputs
+ * @throws Error if the chain anchor rule is active and sighashType is
+ *   SIGHASH_NONE or SIGHASH_SINGLE
  */
 function sign(
   transaction: TransactionLike,
@@ -651,6 +794,7 @@ function sign(
   flags?: number,
   signingMethod?: 'ecdsa' | 'schnorr',
   execData?: LotusExecutionData | null,
+  chainAnchor?: Buffer | string | null,
 ): Signature {
   const hashbuf = sighash(
     transaction,
@@ -660,6 +804,7 @@ function sign(
     satoshisBN,
     flags,
     execData,
+    chainAnchor,
   )
 
   signingMethod = signingMethod || 'ecdsa'
@@ -695,8 +840,12 @@ function sign(
  * @param signingMethod - 'ecdsa' (default) or 'schnorr'
  * @param execData - SIGHASH_LOTUS execution context; omit for plain scripts,
  *   pass `null` for the taproot key path
+ * @param chainAnchor - ADR 004 chain anchor (opts into rules 2 and 3); omit
+ *   for ADR 003 preimages
  * @returns true if signature is valid, false otherwise
  * @throws Error if SIGHASH_LOTUS is used without transaction.spentOutputs
+ * @throws Error if the chain anchor rule is active and the signature's
+ *   sighash type is SIGHASH_NONE or SIGHASH_SINGLE
  */
 function verify(
   transaction: TransactionLike,
@@ -708,6 +857,7 @@ function verify(
   flags?: number,
   signingMethod?: 'ecdsa' | 'schnorr',
   execData?: LotusExecutionData | null,
+  chainAnchor?: Buffer | string | null,
 ): boolean {
   Preconditions.checkArgument(
     transaction !== undefined,
@@ -726,6 +876,7 @@ function verify(
     satoshisBN,
     flags,
     execData,
+    chainAnchor,
   )
 
   signingMethod = signingMethod || 'ecdsa'

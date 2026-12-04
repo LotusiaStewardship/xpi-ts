@@ -23,6 +23,7 @@ import {
   DEFAULT_SIGN_FLAGS,
   signFlagsForForkId,
   sighash as computeSighash,
+  chainAnchorToInternal,
   type LotusExecutionData,
 } from './sighash'
 import { BitcoreError } from '../errors'
@@ -38,7 +39,7 @@ import {
   TaprootInput,
   MuSig2TaprootInput,
 } from './input'
-import { Output, OutputObject } from './output'
+import { Output, OutputObject, SPLIT_MARKER_SCRIPT_HEX } from './output'
 import { Script } from '../script'
 import { ScriptNum } from '../script/interpreter/script-num'
 import { PrivateKey } from '../privatekey'
@@ -60,6 +61,19 @@ export interface TransactionData {
   changeAsm?: string
   changeIndex?: number
   fee?: number
+}
+
+/**
+ * Options for signing the whole transaction.
+ *
+ * `chainAnchor` opts every signature this call produces into the ADR 004
+ * split marker rules: the anchor's 32 raw bytes end every signature
+ * preimage and SIGHASH_NONE / SIGHASH_SINGLE are refused. Omit it — the
+ * default — for ADR 003 preimages.
+ */
+export interface SignOptions {
+  /** ADR 004 chain anchor: display-order hex string or internal-order buffer */
+  chainAnchor?: Buffer | string | null
 }
 
 export interface TransactionObject {
@@ -188,6 +202,36 @@ export class Transaction {
   private _feePerByte?: number
   private _hash?: string
   private _txid?: string
+  private _chainAnchor?: Buffer | null
+
+  /**
+   * The ADR 004 chain anchor this transaction's signatures commit to, or
+   * null while the rules are not active (the default; ADR 003 preimages).
+   *
+   * Like the fork id, the anchor is signing policy, not transaction data:
+   * it is implicit in every signature and never serialized with the
+   * transaction. Set it with {@link chainAnchor}.
+   */
+  getChainAnchor(): Buffer | null {
+    return this._chainAnchor ?? null
+  }
+
+  /**
+   * Set the ADR 004 chain anchor (rule 2): while set, every signature
+   * preimage this transaction produces ends with the anchor's 32 raw bytes
+   * in internal byte order, and SIGHASH_NONE / SIGHASH_SINGLE are refused
+   * at sign time (rule 3).
+   *
+   * @param anchor - Display-order hex string (as from RPC `getblockhash` or
+   *   `MAINNET_CHAIN_ANCHOR_HEX`), a 32-byte buffer in internal byte order,
+   *   or null to return to ADR 003 preimages
+   * @returns this transaction (for chaining)
+   * @throws Error if the anchor is not 32 bytes
+   */
+  chainAnchor(anchor: Buffer | string | null): Transaction {
+    this._chainAnchor = chainAnchorToInternal(anchor)
+    return this
+  }
 
   /**
    * Get spent outputs for all inputs (required for SIGHASH_LOTUS)
@@ -235,6 +279,9 @@ export class Transaction {
     // The fork id is signing policy, not transaction data, but a copy that
     // silently reverted to 'auto' would change what its signatures commit to.
     copy.forkId = transaction.forkId
+    // The chain anchor is signing policy the same way: a copy that dropped
+    // it would sign ADR 003 preimages while the rules are active.
+    copy._chainAnchor = transaction._chainAnchor
     return copy
   }
 
@@ -495,6 +542,9 @@ export class Transaction {
 
   /**
    * Get the total output amount
+   *
+   * The split marker (ADR 004, rule 1) is excluded: it is never a coin, so
+   * fee math and value totals skip it, matching lotusd's GetValueOut.
    */
   private _getOutputAmount(): number {
     if (this._outputAmount !== undefined) {
@@ -503,7 +553,9 @@ export class Transaction {
 
     let total = 0
     for (const output of this.outputs) {
-      total += output.satoshis
+      if (!output.isSplitMarker()) {
+        total += output.satoshis
+      }
     }
     this._outputAmount = total
     return total
@@ -580,11 +632,21 @@ export class Transaction {
       return new BitcoreError('Invalid satoshis in outputs')
     }
 
+    // Check the split marker shape (ADR 004, rule 1)
+    try {
+      this._checkSplitMarkerShape()
+    } catch (e) {
+      return e instanceof Error ? e : new BitcoreError(String(e))
+    }
+
     return null
   }
 
   /**
    * Check for dust outputs
+   *
+   * The split marker is not a spendable output, so its value (-2) is not
+   * dust.
    */
   private _hasDustOutputs(opts?: {
     disableDustOutputs?: boolean
@@ -594,6 +656,9 @@ export class Transaction {
     }
 
     for (const output of this.outputs) {
+      if (output.isSplitMarker()) {
+        continue
+      }
       if (output.satoshis < Transaction.DUST_AMOUNT && !output.isOpReturn()) {
         return new BitcoreError('Dust outputs not allowed')
       }
@@ -621,14 +686,82 @@ export class Transaction {
 
   /**
    * Check if transaction has invalid satoshis
+   *
+   * The split marker (-2, ADR 004 rule 1) is not invalid.
    */
   private _hasInvalidSatoshis(): boolean {
     for (const output of this.outputs) {
-      if (output.satoshis < 0) {
+      if (output.invalidSatoshis()) {
         return true
       }
     }
     return false
+  }
+
+  /**
+   * Enforce the split marker shape rules (ADR 004, rule 1), the client-side
+   * mirror of lotusd's CheckTransactionCommon:
+   *
+   * - the marker script may appear only as the LAST output of the
+   *   transaction, carrying exactly -2 satoshis
+   * - every other output must carry a non-negative value
+   *
+   * The shape rules hold at every height, so a marker transaction built here
+   * is valid whether or not the receiving node has the rules active.
+   *
+   * @throws Error naming the violated rule
+   */
+  _checkSplitMarkerShape(): void {
+    for (let i = 0; i < this.outputs.length; i++) {
+      const output = this.outputs[i]
+      if (output.isSplitMarkerScript()) {
+        if (i + 1 !== this.outputs.length || !output.isSplitMarker()) {
+          throw new Error(
+            'bad-txns-split-marker: the split marker script may appear ' +
+              'only as the last output of the transaction, carrying ' +
+              'exactly -2 satoshis (ADR 004, rule 1)',
+          )
+        }
+        continue
+      }
+      if (output.satoshis < 0) {
+        throw new Error(
+          'bad-txns-vout-negative: only the split marker output (ADR 004, ' +
+            'rule 1) may carry a negative value',
+        )
+      }
+    }
+  }
+
+  /**
+   * Append the split marker output (ADR 004, rule 1) to the transaction.
+   *
+   * The marker is always the LAST output (lotusd's vout.back()): call this
+   * after every other output, including change, is in place. It carries
+   * exactly -2 satoshis on the split marker script, is excluded from value
+   * sums and fee math, and is never a coin.
+   *
+   * @returns this transaction (for chaining)
+   * @throws Error if a marker output already exists (it would no longer be
+   *   last)
+   */
+  addSplitMarker(): Transaction {
+    const existing = this.outputs.findIndex(output =>
+      output.isSplitMarkerScript(),
+    )
+    if (existing !== -1) {
+      throw new Error(
+        'Transaction already carries a split marker output: it must be ' +
+          'the last output (ADR 004, rule 1)',
+      )
+    }
+    this._addOutput(
+      new Output({
+        satoshis: -2,
+        script: BufferUtil.from(SPLIT_MARKER_SCRIPT_HEX, 'hex'),
+      }),
+    )
+    return this
   }
 
   /**
@@ -666,8 +799,9 @@ export class Transaction {
     }
     writer.writeVarintNum(this.outputs.length)
     for (const output of this.outputs) {
-      writer.writeUInt64LEBN(new BN(output.satoshis))
-      writer.writeVarLengthBuffer(output.scriptBuffer)
+      // Output serialization carries the split marker's -2 value as
+      // two's-complement little-endian int64 (ADR 004, rule 1).
+      output.toBufferWriter(writer)
     }
     writer.writeUInt32LE(this.nLockTime)
     return writer
@@ -705,6 +839,12 @@ export class Transaction {
     }
 
     this.nLockTime = reader.readUInt32LE()
+
+    // Enforce the split marker shape rules on everything we decode (ADR
+    // 004, rule 1): the marker script only as the last output with exactly
+    // -2 satoshis, and no other negative values.
+    this._checkSplitMarkerShape()
+
     return this
   }
 
@@ -838,9 +978,20 @@ export class Transaction {
 
   /**
    * Add an output to the transaction
+   *
+   * Refuses outputs that would violate the split marker shape rules (ADR
+   * 004, rule 1): a marker script anywhere but last with exactly -2, or a
+   * negative value anywhere but the marker. Appending further outputs after
+   * a marker is refused for the same reason — call addSplitMarker() last.
    */
   addOutput(output: Output): Transaction {
     this._addOutput(output)
+    try {
+      this._checkSplitMarkerShape()
+    } catch (e) {
+      this._removeOutput(this.outputs.length - 1)
+      throw e
+    }
     this._updateChangeOutput()
     return this
   }
@@ -990,8 +1141,13 @@ export class Transaction {
    * @param privateKey - Private key(s) to sign with
    * @param sigtype - Signature hash type (default: SIGHASH_ALL | SIGHASH_FORKID)
    * @param signingMethod - 'ecdsa' or 'schnorr' (default: 'ecdsa')
+   * @param options - Signing options; `options.chainAnchor` opts the
+   *   signatures into the ADR 004 split marker rules (anchor in every
+   *   preimage, NONE/SINGLE refused)
    * @returns this transaction (for chaining)
    * @throws Error if SIGHASH_LOTUS is used but inputs are missing output info
+   * @throws Error if the chain anchor rule is active and sigtype is
+   *   SIGHASH_NONE or SIGHASH_SINGLE
    *
    * @example
    * ```typescript
@@ -1005,13 +1161,24 @@ export class Transaction {
    *
    * // Sign with Schnorr signatures
    * tx.from(utxo).to(address, amount).sign(privateKey, null, 'schnorr')
+   *
+   * // Sign under the ADR 004 chain anchor rules
+   * tx.from(utxo)
+   *   .to(address, amount)
+   *   .addSplitMarker()
+   *   .sign(privateKey, Signature.SIGHASH_ALL | Signature.SIGHASH_LOTUS, 'schnorr',
+   *     { chainAnchor: MAINNET_CHAIN_ANCHOR_HEX })
    * ```
    */
   sign(
     privateKey: PrivateKey | string | Array<PrivateKey | string>,
     sigtype?: number | null,
     signingMethod?: SignatureSigningMethod,
+    options?: SignOptions,
   ): Transaction {
+    if (options && options.chainAnchor !== undefined) {
+      this.chainAnchor(options.chainAnchor)
+    }
     const privKeys = Array.isArray(privateKey) ? privateKey : [privateKey]
 
     for (const privKey of privKeys) {
@@ -1113,6 +1280,7 @@ export class Transaction {
       this.signFlags(),
       // MuSig2 on taproot spends the key path, which commits no execdata.
       null,
+      this.getChainAnchor(),
     )
   }
 
@@ -1311,6 +1479,7 @@ export class Transaction {
     flags?: number,
     signingMethod?: string,
     execData?: LotusExecutionData | null,
+    chainAnchor?: Buffer | string | null,
   ): boolean {
     return verify(
       this as TransactionLike,
@@ -1322,6 +1491,7 @@ export class Transaction {
       flags === undefined ? this.signFlags() : flags,
       signingMethod as 'ecdsa' | 'schnorr' | undefined,
       execData,
+      chainAnchor === undefined ? this.getChainAnchor() : chainAnchor,
     )
   }
 
@@ -1492,9 +1662,17 @@ export class Transaction {
 
   /**
    * Sort outputs
+   *
+   * A split marker (ADR 004, rule 1) is pinned to the end after the sort so
+   * it stays the last output.
    */
   sortOutputs(sortingFunction: (outputs: Output[]) => Output[]): Transaction {
     const sortedOutputs = sortingFunction(this.outputs)
+    const marker = sortedOutputs.find(output => output.isSplitMarkerScript())
+    if (marker && sortedOutputs[sortedOutputs.length - 1] !== marker) {
+      sortedOutputs.splice(sortedOutputs.indexOf(marker), 1)
+      sortedOutputs.push(marker)
+    }
     return this._newOutputOrder(sortedOutputs)
   }
 
@@ -1569,9 +1747,26 @@ export class Transaction {
     }
 
     // Check for negative or overflow output values (see CVE-2010-5139)
+    //
+    // The split marker (ADR 004, rule 1) is the only output allowed to
+    // carry a negative value: it must be the last output of the
+    // transaction, with exactly -2 satoshis, and it is excluded from the
+    // value sum, matching lotusd's CheckTransactionCommon.
     let totalOutput = 0
     for (let i = 0; i < this.outputs.length; i++) {
       const output = this.outputs[i]
+
+      if (output.isSplitMarkerScript()) {
+        if (i + 1 !== this.outputs.length || !output.isSplitMarker()) {
+          return (
+            'transaction output ' +
+            i +
+            ' carries the split marker script: it must be the last output ' +
+            'with exactly -2 satoshis (ADR 004, rule 1)'
+          )
+        }
+        continue
+      }
 
       // Check if satoshis is negative
       if (output.satoshis < 0) {
@@ -2110,13 +2305,23 @@ export class Transaction {
     const fee = this.getFee()
     const changeAmount = available - fee
     if (changeAmount >= Transaction.DUST_AMOUNT) {
-      this._changeIndex = this.outputs.length
-      this._addOutput(
+      // A split marker must stay the last output (ADR 004, rule 1), so
+      // change slots in before it when one is present.
+      const markerIndex =
+        this.outputs.length > 0 &&
+        this.outputs[this.outputs.length - 1].isSplitMarkerScript()
+          ? this.outputs.length - 1
+          : this.outputs.length
+      this._changeIndex = markerIndex
+      this.outputs.splice(
+        markerIndex,
+        0,
         new Output({
           script: this._changeScript,
           satoshis: changeAmount,
         }),
       )
+      this._outputAmount = undefined
     } else {
       this._changeIndex = undefined
     }

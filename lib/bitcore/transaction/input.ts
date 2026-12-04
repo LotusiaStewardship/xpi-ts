@@ -628,6 +628,8 @@ export class Input {
               new BN(this.output!.satoshis.toString()),
               transaction.signFlags(),
               signingMethod as 'ecdsa' | 'schnorr',
+              undefined,
+              transaction.getChainAnchor(),
             ),
             sigtype: sigtype,
           }),
@@ -653,6 +655,8 @@ export class Input {
               new BN(this.output!.satoshis.toString()),
               transaction.signFlags(),
               signingMethod as 'ecdsa' | 'schnorr',
+              undefined,
+              transaction.getChainAnchor(),
             ),
             sigtype: sigtype,
           }),
@@ -733,6 +737,8 @@ export class Input {
       new BN(this.output!.satoshis.toString()),
       transaction.signFlags(),
       signingMethod as 'ecdsa' | 'schnorr',
+      undefined,
+      transaction.getChainAnchor(),
     )
   }
 
@@ -962,6 +968,8 @@ export class MultisigInput extends Input {
               new BN(this.output!.satoshis.toString()),
               transaction.signFlags(),
               signingMethod as 'ecdsa' | 'schnorr',
+              undefined,
+              transaction.getChainAnchor(),
             ),
             sigtype: sigtype,
           }),
@@ -1065,6 +1073,8 @@ export class MultisigInput extends Input {
       new BN(this.output!.satoshis.toString()),
       transaction.signFlags(),
       signingMethod as 'ecdsa' | 'schnorr',
+      undefined,
+      transaction.getChainAnchor(),
     )
   }
 
@@ -1103,6 +1113,8 @@ export class MultisigInput extends Input {
             new BN(input.output!.satoshis.toString()),
             transaction.signFlags(),
             signingMethod as 'ecdsa' | 'schnorr',
+            undefined,
+            transaction.getChainAnchor(),
           )
 
           if (isMatch) {
@@ -1263,6 +1275,8 @@ export class MultisigScriptHashInput extends Input {
               new BN(this.output!.satoshis.toString()),
               transaction.signFlags(),
               signingMethod as 'ecdsa' | 'schnorr' | undefined,
+              undefined,
+              transaction.getChainAnchor(),
             ),
             sigtype: sigtype,
           }),
@@ -1369,6 +1383,8 @@ export class MultisigScriptHashInput extends Input {
       new BN(this.output!.satoshis.toString()),
       transaction.signFlags(),
       signingMethod as 'ecdsa' | 'schnorr' | undefined,
+      undefined,
+      transaction.getChainAnchor(),
     )
   }
 
@@ -1439,6 +1455,8 @@ export class PublicKeyInput extends Input {
             new BN(this.output!.satoshis.toString()),
             transaction.signFlags(),
             signingMethod as 'ecdsa' | 'schnorr',
+            undefined,
+            transaction.getChainAnchor(),
           ),
           sigtype: sigtype,
         }),
@@ -1528,6 +1546,8 @@ export class PublicKeyHashInput extends Input {
             new BN(this.output!.satoshis.toString()),
             transaction.signFlags(),
             signingMethod as 'ecdsa' | 'schnorr' | undefined,
+            undefined,
+            transaction.getChainAnchor(),
           ),
           sigtype: sigtype,
         }),
@@ -1735,6 +1755,7 @@ export class TaprootInput extends Input {
       signingMethod,
       // Key-path spends commit no execution data.
       null,
+      transaction.getChainAnchor(),
     )
 
     return [
@@ -1771,6 +1792,7 @@ export class TaprootInput extends Input {
       signingMethod,
       // Script-path spends commit the tapleaf hash as execution data.
       { executedScriptHash: calculateTapLeaf(execScript) },
+      transaction.getChainAnchor(),
     )
 
     return [
