@@ -24,8 +24,10 @@ import assert from 'node:assert'
 import {
   Address,
   BN,
+  BufferReader,
   Input,
   MAINNET_CHAIN_ANCHOR_HEX,
+  MuSig2Signer,
   REGTEST_CHAIN_ANCHOR_HEIGHT,
   REGTEST_CHAIN_ANCHOR_HEX,
   TESTNET_CHAIN_ANCHOR_HEIGHT,
@@ -38,11 +40,13 @@ import {
   SPLIT_MARKER_SATOSHIS,
   SPLIT_MARKER_SCRIPT_HEX,
   Transaction,
+  buildMuSig2TaprootKey,
   isSplitMarkerScriptBuffer,
   chainAnchorRuleRefusesSigHash,
   chainAnchorToInternal,
 } from '../../lib/bitcore/index.js'
 import { sighash } from '../../lib/bitcore/transaction/sighash.js'
+import { muSig2NonceGen } from '../../lib/bitcore/crypto/musig2.js'
 import { ScriptFlags } from '../../lib/bitcore/script/interpreter/types.js'
 
 const REPLAY_FLAGS =
@@ -104,24 +108,33 @@ function buildVectorTx(): Transaction {
 }
 
 /**
- * Compare a returned digest with a vector in display (RPC) order.
+ * Compare a returned digest with a vector, pinning the serializer's exact
+ * byte order.
  *
- * BIP143 and LOTUS return the raw double-SHA256 output (internal order),
- * so their display form is the reverse. The legacy serializer keeps the
- * Bitcoin convention of returning the reversed hash, so it matches the
- * display order directly. Accepting either spelling keeps the assertion
- * readable while still pinning the exact bytes.
+ * The DEV-451 vectors are published in display (RPC) order. The legacy
+ * serializer keeps the Bitcoin convention of returning the reversed hash,
+ * so its buffer equals the display form byte for byte (`order: 'legacy'`).
+ * The BIP143 and LOTUS serializers return the raw double-SHA256 output in
+ * internal (preimage) order, so their buffer must equal the display form
+ * REVERSED (`order: 'preimage'`). Exactly one form is accepted per
+ * serializer: accepting both would hide a serializer that flipped its
+ * byte order.
  */
 function assertDigest(
   actual: Buffer,
   expectedDisplayHex: string,
   label: string,
+  order: 'legacy' | 'preimage',
 ) {
   const raw = actual.toString('hex')
-  const display = Buffer.from(actual).reverse().toString('hex')
-  assert.ok(
-    display === expectedDisplayHex || raw === expectedDisplayHex,
-    `${label}: expected ${expectedDisplayHex}, got raw=${raw} display=${display}`,
+  const expected =
+    order === 'legacy'
+      ? expectedDisplayHex
+      : Buffer.from(expectedDisplayHex, 'hex').reverse().toString('hex')
+  assert.equal(
+    raw,
+    expected,
+    `${label}: expected ${order === 'legacy' ? 'display' : 'internal'}-order ${expected}, got ${raw}`,
   )
 }
 
@@ -141,6 +154,7 @@ describe('ADR 004 digest vectors (DEV-451)', () => {
       sighash(tx, ALL | FORKID, 0, PREVOUT_SCRIPT, satoshisBN, ADR003_FLAGS),
       'd6393db8a867e934da37aa56bb5bc587f6e83c704ecec8f756ef70447f014de6',
       'BIP143 ALL|FORKID without anchor',
+      'preimage',
     )
     assertDigest(
       sighash(
@@ -155,6 +169,7 @@ describe('ADR 004 digest vectors (DEV-451)', () => {
       ),
       '78344d898c9ea04c5ca6d7f6bd5d97578cc648cb47d43632e36ad6236944396c',
       'BIP143 ALL|FORKID with anchor',
+      'preimage',
     )
 
     assertDigest(
@@ -168,6 +183,7 @@ describe('ADR 004 digest vectors (DEV-451)', () => {
       ),
       '311438a003b3a4755667226cd1768e60385ee6be9a0013b1fb729564d630839b',
       'BIP143 ALL|FORKID|ACP without anchor',
+      'preimage',
     )
     assertDigest(
       sighash(
@@ -182,6 +198,7 @@ describe('ADR 004 digest vectors (DEV-451)', () => {
       ),
       '0234c1b52c522fb1d6de324265b1eae89352c4e64f925c7702feae15d0cb9bca',
       'BIP143 ALL|FORKID|ACP with anchor',
+      'preimage',
     )
   })
 
@@ -192,6 +209,7 @@ describe('ADR 004 digest vectors (DEV-451)', () => {
       sighash(tx, ALL | LOTUS, 0, PREVOUT_SCRIPT, satoshisBN, ADR003_FLAGS, null),
       '85274f3a10316a3f5437ce5a54a55052bd36adb09ed8323c255d7b3cb03daff6',
       'LOTUS ALL|LOTUS without anchor',
+      'preimage',
     )
     assertDigest(
       sighash(
@@ -206,6 +224,7 @@ describe('ADR 004 digest vectors (DEV-451)', () => {
       ),
       'dd46aecfa890c7cbdcbcef1922df9a7de29ade408acd7a06d942d6082b30dd73',
       'LOTUS ALL|LOTUS with anchor',
+      'preimage',
     )
 
     assertDigest(
@@ -220,6 +239,7 @@ describe('ADR 004 digest vectors (DEV-451)', () => {
       ),
       'd6148f5dcfbde21db0f23b7bb8f89b4116642ec8abdb612be51864203185268d',
       'LOTUS ALL|LOTUS|ACP without anchor',
+      'preimage',
     )
     assertDigest(
       sighash(
@@ -234,6 +254,7 @@ describe('ADR 004 digest vectors (DEV-451)', () => {
       ),
       'f2c0e3456e0c51e366185a697f4efea6dd65e1b72582b0e3b32975a3ea55fda8',
       'LOTUS ALL|LOTUS|ACP with anchor',
+      'preimage',
     )
   })
 
@@ -256,6 +277,7 @@ describe('ADR 004 digest vectors (DEV-451)', () => {
       ),
       '150ea352acf278672f1339e21da57b9f0b61d62d656aa787dd1ffebeb817303a',
       'LOTUS exec-data without anchor',
+      'preimage',
     )
     assertDigest(
       sighash(
@@ -270,6 +292,7 @@ describe('ADR 004 digest vectors (DEV-451)', () => {
       ),
       'd412879cfe0d1d6d6c2906b50ce5e780b3add847d380f25f459844d2e86bd8f8',
       'LOTUS exec-data with anchor',
+      'preimage',
     )
   })
 
@@ -283,6 +306,7 @@ describe('ADR 004 digest vectors (DEV-451)', () => {
       sighash(tx, ALL, 0, PREVOUT_SCRIPT, undefined, ADR003_FLAGS),
       'd7c9e838fb228236b72d683fc1e6d3d2d40ce77aad7a8edc422e01d85b7ffa99',
       'Legacy ALL without anchor',
+      'legacy',
     )
     assertDigest(
       sighash(
@@ -297,6 +321,7 @@ describe('ADR 004 digest vectors (DEV-451)', () => {
       ),
       '459b36965876c23fb2b5df95be70d207e7e24114b96a699a403f71d420a2451a',
       'Legacy ALL with anchor',
+      'legacy',
     )
   })
 
@@ -567,6 +592,103 @@ describe('split marker output', () => {
     )
   })
 
+  it('refuses -2 on a non-marker script through Output.fromBufferReader', () => {
+    // The output decoder itself must refuse -2 satoshis on any other
+    // script, before any transaction shape check runs — the same rule
+    // lotusd's CheckTransactionCommon enforces on the raw bytes.
+    const nonMarker =
+      'feffffffffffffff' +
+      '19' +
+      '76a914010101010101010101010101010101010101010188ac'
+    assert.throws(
+      () =>
+        Output.fromBufferReader(
+          new BufferReader(Buffer.from(nonMarker, 'hex')),
+        ),
+      /split marker/,
+    )
+    // Every other negative value on the marker script is refused here too.
+    const negativeOne =
+      'ffffffffffffffff' + '19' + SPLIT_MARKER_SCRIPT_HEX
+    assert.throws(
+      () =>
+        Output.fromBufferReader(
+          new BufferReader(Buffer.from(negativeOne, 'hex')),
+        ),
+      /negative/,
+    )
+    // And the marker itself decodes through the same reader.
+    const marker = 'feffffffffffffff' + '19' + SPLIT_MARKER_SCRIPT_HEX
+    const output = Output.fromBufferReader(
+      new BufferReader(Buffer.from(marker, 'hex')),
+    )
+    assert.equal(output.satoshis, -2)
+    assert.ok(output.isSplitMarker())
+  })
+
+  it('rolls back a refused addOutput after the marker, byte for byte', () => {
+    const key = new PrivateKey(Buffer.from('66'.repeat(32), 'hex'), 'regtest')
+    const tx = new Transaction()
+    tx.version = 2
+    tx.addInput(
+      new Input({
+        prevTxId: Buffer.from(PREV_TXID_HEX, 'hex'),
+        outputIndex: 0,
+        sequenceNumber: 0xffffffff,
+        script: Script.empty(),
+        output: new Output({
+          satoshis: INPUT_AMOUNT,
+          script: PREVOUT_SCRIPT,
+        }),
+      }),
+    )
+    tx.to(key.toAddress('regtest'), 90000000)
+    tx.addSplitMarker()
+
+    const before = tx.toBuffer().toString('hex')
+    assert.throws(
+      () =>
+        tx.addOutput(
+          new Output({ satoshis: 1000, script: p2pkh(Array(20).fill(0x04)) }),
+        ),
+      /bad-txns-split-marker/,
+    )
+    // The refused output is removed again: same output count, same
+    // serialization bytes — nothing half-applied.
+    assert.equal(tx.outputs.length, 2)
+    assert.ok(tx.outputs[1].isSplitMarker())
+    assert.equal(tx.toBuffer().toString('hex'), before)
+  })
+
+  it('rolls back a refused second addSplitMarker, byte for byte', () => {
+    const key = new PrivateKey(Buffer.from('67'.repeat(32), 'hex'), 'regtest')
+    const tx = new Transaction()
+    tx.version = 2
+    tx.addInput(
+      new Input({
+        prevTxId: Buffer.from(PREV_TXID_HEX, 'hex'),
+        outputIndex: 0,
+        sequenceNumber: 0xffffffff,
+        script: Script.empty(),
+        output: new Output({
+          satoshis: INPUT_AMOUNT,
+          script: PREVOUT_SCRIPT,
+        }),
+      }),
+    )
+    tx.to(key.toAddress('regtest'), 90000000)
+    tx.addSplitMarker()
+
+    const before = tx.toBuffer().toString('hex')
+    assert.throws(
+      () => tx.addSplitMarker(),
+      /already carries a split marker/,
+    )
+    // The second call leaves the transaction untouched.
+    assert.equal(tx.outputs.length, 2)
+    assert.equal(tx.toBuffer().toString('hex'), before)
+  })
+
   it('refuses a marker script anywhere but the last position', () => {
     const tx = buildVectorTx()
     const decoded = new Transaction(tx.toBuffer())
@@ -795,6 +917,97 @@ describe('per-network chain anchor constants', () => {
       '106050de32db2a668422cc34aa0f96d739d4189b8e5d6e763deeca527bba9c9f')
   })
 
+  it('pins the mainnet anchor to its exact internal-order preimage bytes', () => {
+    // The 32 bytes every active ADR 004 preimage ends with on mainnet: the
+    // display-order anchor hash reversed. Pinned directly so a byte-order
+    // flip in chainAnchorToInternal cannot pass unnoticed.
+    assert.equal(
+      chainAnchorToInternal(MAINNET_CHAIN_ANCHOR_HEX).toString('hex'),
+      '7c92f6f0cfa06b69471cba9d6760df792174cf585a560129e111410000000000',
+    )
+  })
+
+  it('signs end to end under the regtest anchor to a different digest', () => {
+    const ALL = Signature.SIGHASH_ALL
+    const FORKID = Signature.SIGHASH_FORKID
+    const satoshisBN = new BN(INPUT_AMOUNT)
+
+    // Per-network constants flow into the preimage: the vector fixture
+    // digested under the regtest anchor differs both from the pinned
+    // mainnet-anchored vector and from the anchorless ADR 003 digest.
+    const regtestDigest = sighash(
+      buildVectorTx(),
+      ALL | FORKID,
+      0,
+      PREVOUT_SCRIPT,
+      satoshisBN,
+      ADR004_FLAGS,
+      undefined,
+      REGTEST_CHAIN_ANCHOR_HEX,
+    )
+    const regtestDisplay = Buffer.from(regtestDigest).reverse().toString('hex')
+    assert.notEqual(
+      regtestDisplay,
+      '78344d898c9ea04c5ca6d7f6bd5d97578cc648cb47d43632e36ad6236944396c',
+      'regtest anchor must not reproduce the mainnet-anchored digest',
+    )
+    assert.notEqual(
+      regtestDisplay,
+      'd6393db8a867e934da37aa56bb5bc587f6e83c704ecec8f756ef70447f014de6',
+      'regtest anchor must not reproduce the anchorless ADR 003 digest',
+    )
+    // Deterministic: the same inputs give the same digest again.
+    assert.deepEqual(
+      sighash(
+        buildVectorTx(),
+        ALL | FORKID,
+        0,
+        PREVOUT_SCRIPT,
+        satoshisBN,
+        ADR004_FLAGS,
+        undefined,
+        REGTEST_CHAIN_ANCHOR_HEX,
+      ),
+      regtestDigest,
+    )
+
+    // And a signature made under the regtest anchor verifies against it.
+    const key = new PrivateKey(Buffer.from('77'.repeat(32), 'hex'), 'regtest')
+    const prevScript = Script.fromAddress(
+      Address.fromPublicKey(key.publicKey, 'regtest'),
+    )
+    const tx = new Transaction()
+    tx.version = 2
+    tx.addInput(
+      new Input({
+        prevTxId: Buffer.from(PREV_TXID_HEX, 'hex'),
+        outputIndex: 0,
+        sequenceNumber: 0xffffffff,
+        script: Script.empty(),
+        output: new Output({
+          satoshis: INPUT_AMOUNT,
+          script: prevScript,
+        }),
+      }),
+    )
+    tx.to(key.toAddress('regtest'), 90000000)
+    tx.addSplitMarker()
+    tx.sign(key, ALL | FORKID, 'ecdsa', {
+      chainAnchor: REGTEST_CHAIN_ANCHOR_HEX,
+    })
+    assert.ok(
+      tx.verifySignature(
+        Signature.fromTxFormat(
+          Buffer.from(tx.inputs[0].script.chunks[0].buf!),
+        ),
+        key.publicKey,
+        0,
+        prevScript,
+        satoshisBN,
+      ),
+    )
+  })
+
   it('keeps each network anchor distinct and 32 bytes', () => {
     const anchors = [
       MAINNET_CHAIN_ANCHOR_HEX,
@@ -846,6 +1059,138 @@ describe('per-network chain anchor constants', () => {
         prevScript,
         new BN(INPUT_AMOUNT),
       ),
+    )
+  })
+})
+
+// ─── MuSig2 session under the chain anchor ────────────────────────
+
+describe('MuSig2 session under the chain anchor', () => {
+  const ALL = Signature.SIGHASH_ALL
+  const LOTUS = Signature.SIGHASH_LOTUS
+
+  /** A 2-of-2 MuSig2 taproot key path over a marker transaction. */
+  function makeTaprootFixture() {
+    const keyA = new PrivateKey(Buffer.from('61'.repeat(32), 'hex'), 'regtest')
+    const keyB = new PrivateKey(Buffer.from('62'.repeat(32), 'hex'), 'regtest')
+    const signers = [keyA.publicKey, keyB.publicKey]
+    const prepare = buildMuSig2TaprootKey(signers)
+    const makeTx = () => {
+      const tx = new Transaction()
+      tx.version = 2
+      tx.addInput(
+        new Input({
+          prevTxId: Buffer.from(PREV_TXID_HEX, 'hex'),
+          outputIndex: 0,
+          sequenceNumber: 0xffffffff,
+          script: Script.empty(),
+          output: new Output({
+            satoshis: INPUT_AMOUNT,
+            script: prepare.script,
+          }),
+        }),
+      )
+      tx.to(keyA.toAddress('regtest'), 90000000)
+      tx.addSplitMarker()
+      return tx
+    }
+    return { keyA, keyB, signers, prepare, makeTx }
+  }
+
+  it('changes the session sighash when getChainAnchor is present vs absent', () => {
+    const { keyA, keyB, signers, prepare, makeTx } = makeTaprootFixture()
+    const anchored = makeTx()
+    anchored.chainAnchor(ANCHOR_HEX)
+    const anchorless = makeTx()
+    anchorless.chainAnchor(null)
+
+    const sighashType = ALL | LOTUS
+    const satoshisBN = new BN(INPUT_AMOUNT)
+
+    // The session sighash, built exactly the way MuSig2Signer threads it:
+    // transaction.getChainAnchor() feeds the last argument of sighash().
+    const anchoredDigest = sighash(
+      anchored,
+      sighashType,
+      0,
+      prepare.script,
+      satoshisBN,
+      anchored.signFlags(),
+      null,
+      anchored.getChainAnchor(),
+    )
+    const anchorlessDigest = sighash(
+      anchorless,
+      sighashType,
+      0,
+      prepare.script,
+      satoshisBN,
+      anchorless.signFlags(),
+      null,
+      anchorless.getChainAnchor(),
+    )
+    assert.notDeepEqual(
+      anchoredDigest,
+      anchorlessDigest,
+      'the session sighash must commit the transaction anchor',
+    )
+    // The anchorless digest is the plain ADR 003 session sighash.
+    assert.deepEqual(
+      anchorlessDigest,
+      sighash(
+        anchorless,
+        sighashType,
+        0,
+        prepare.script,
+        satoshisBN,
+        anchorless.signFlags(),
+        null,
+        null,
+      ),
+    )
+
+    // End to end: a deterministic session over the same keys and the same
+    // external nonces produces different partial signatures for the
+    // anchored and the anchorless transaction, because MuSig2Signer
+    // carries transaction.getChainAnchor() into the digest.
+    const signer = new MuSig2Signer({
+      signers,
+      myPrivateKey: keyA,
+      extraInput: Buffer.alloc(32, 7),
+    })
+    const nonces = [
+      muSig2NonceGen(
+        keyA,
+        prepare.aggregatedPubKey,
+        Buffer.alloc(32, 1),
+        Buffer.alloc(32, 1),
+      ).publicNonces,
+      muSig2NonceGen(
+        keyB,
+        prepare.aggregatedPubKey,
+        Buffer.alloc(32, 2),
+        Buffer.alloc(32, 2),
+      ).publicNonces,
+    ]
+    const partialAnchored = signer.signTaprootInput(
+      prepare,
+      nonces,
+      anchored,
+      0,
+      INPUT_AMOUNT,
+      sighashType,
+    )
+    const partialAnchorless = signer.signTaprootInput(
+      prepare,
+      nonces,
+      anchorless,
+      0,
+      INPUT_AMOUNT,
+      sighashType,
+    )
+    assert.ok(
+      !partialAnchored.eq(partialAnchorless),
+      'the same session must sign differently once the anchor is set',
     )
   })
 })
