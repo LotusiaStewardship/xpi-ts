@@ -718,15 +718,15 @@ export class Transaction {
           throw new Error(
             'bad-txns-split-marker: the split marker script may appear ' +
               'only as the last output of the transaction, carrying ' +
-              'exactly -2 satoshis (ADR 004, rule 1)',
+              'exactly -2 satoshis',
           )
         }
         continue
       }
       if (output.satoshis < 0) {
         throw new Error(
-          'bad-txns-vout-negative: only the split marker output (ADR 004, ' +
-            'rule 1) may carry a negative value',
+          'bad-txns-vout-negative: only the split marker output may carry ' +
+            'a negative value',
         )
       }
     }
@@ -751,7 +751,7 @@ export class Transaction {
     if (existing !== -1) {
       throw new Error(
         'Transaction already carries a split marker output: it must be ' +
-          'the last output (ADR 004, rule 1)',
+          'the last output',
       )
     }
     this._addOutput(
@@ -1761,7 +1761,7 @@ export class Transaction {
             'transaction output ' +
             i +
             ' carries the split marker script: it must be the last output ' +
-            'with exactly -2 satoshis (ADR 004, rule 1)'
+            'with exactly -2 satoshis'
           )
         }
         continue

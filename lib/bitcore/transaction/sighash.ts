@@ -84,9 +84,8 @@ const NULL_HASH = BufferUtil.from(
  * Reference: lotusd/src/consensus/chain_anchor.h
  */
 export const CHAIN_ANCHOR_SIGHASH_REFUSAL =
-  'SIGHASH_NONE and SIGHASH_SINGLE are refused by the chain anchor rule ' +
-  '(ADR 004): signatures must use SIGHASH_ALL while the split marker rules ' +
-  'are active'
+  'SIGHASH_NONE and SIGHASH_SINGLE are refused by the chain anchor rule: ' +
+  'signatures must use SIGHASH_ALL while the split marker rules are active'
 
 /**
  * Normalize a chain anchor to the 32 raw bytes appended to a signature

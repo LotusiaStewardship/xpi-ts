@@ -163,7 +163,7 @@ export class Output {
       return num
     }
     throw new Error(
-      'Output satoshis is not a natural number: the split marker (ADR 004) ' +
+      'Output satoshis is not a natural number: the split marker ' +
         'is the only negative value an output may carry, and it must be ' +
         'exactly -2 satoshis on the split marker script',
     )
@@ -400,7 +400,7 @@ export class Output {
       !isSplitMarkerScriptBuffer(scriptBuffer)
     ) {
       throw new Error(
-        'transaction txout negative: the split marker (ADR 004) is the ' +
+        'transaction txout negative: the split marker is the ' +
           'only negative value an output may carry, and it must be exactly ' +
           '-2 satoshis on the split marker script',
       )

@@ -53,7 +53,6 @@ import { ScriptFlags } from '../../lib/bitcore/script/interpreter/types.js'
 
 const REPLAY_FLAGS =
   ScriptFlags.ENABLE_SIGHASH_FORKID | ScriptFlags.ENABLE_REPLAY_PROTECTION
-const ADR003_FLAGS = REPLAY_FLAGS
 const CHAIN_ANCHOR_TEST_FLAGS = REPLAY_FLAGS | ScriptFlags.ENABLE_CHAIN_ANCHOR
 
 // ─── The DEV-451 digest-vector fixture ────────────────────────────
@@ -142,7 +141,7 @@ function assertDigest(
 
 // ─── Digest vectors (DEV-451) ─────────────────────────────────────
 
-describe('ADR 004 digest vectors (DEV-451)', () => {
+describe('split marker and chain anchor digest vectors', () => {
   const ALL = Signature.SIGHASH_ALL
   const FORKID = Signature.SIGHASH_FORKID
   const LOTUS = Signature.SIGHASH_LOTUS
@@ -153,7 +152,7 @@ describe('ADR 004 digest vectors (DEV-451)', () => {
     const tx = buildVectorTx()
 
     assertDigest(
-      sighash(tx, ALL | FORKID, 0, PREVOUT_SCRIPT, satoshisBN, ADR003_FLAGS),
+      sighash(tx, ALL | FORKID, 0, PREVOUT_SCRIPT, satoshisBN, REPLAY_FLAGS),
       'd6393db8a867e934da37aa56bb5bc587f6e83c704ecec8f756ef70447f014de6',
       'BIP143 ALL|FORKID without anchor',
       'preimage',
@@ -181,7 +180,7 @@ describe('ADR 004 digest vectors (DEV-451)', () => {
         0,
         PREVOUT_SCRIPT,
         satoshisBN,
-        ADR003_FLAGS,
+        REPLAY_FLAGS,
       ),
       '311438a003b3a4755667226cd1768e60385ee6be9a0013b1fb729564d630839b',
       'BIP143 ALL|FORKID|ACP without anchor',
@@ -208,7 +207,7 @@ describe('ADR 004 digest vectors (DEV-451)', () => {
     const tx = buildVectorTx()
 
     assertDigest(
-      sighash(tx, ALL | LOTUS, 0, PREVOUT_SCRIPT, satoshisBN, ADR003_FLAGS, null),
+      sighash(tx, ALL | LOTUS, 0, PREVOUT_SCRIPT, satoshisBN, REPLAY_FLAGS, null),
       '85274f3a10316a3f5437ce5a54a55052bd36adb09ed8323c255d7b3cb03daff6',
       'LOTUS ALL|LOTUS without anchor',
       'preimage',
@@ -236,7 +235,7 @@ describe('ADR 004 digest vectors (DEV-451)', () => {
         0,
         PREVOUT_SCRIPT,
         satoshisBN,
-        ADR003_FLAGS,
+        REPLAY_FLAGS,
         null,
       ),
       'd6148f5dcfbde21db0f23b7bb8f89b4116642ec8abdb612be51864203185268d',
@@ -274,7 +273,7 @@ describe('ADR 004 digest vectors (DEV-451)', () => {
         0,
         PREVOUT_SCRIPT,
         satoshisBN,
-        ADR003_FLAGS,
+        REPLAY_FLAGS,
         execData,
       ),
       '150ea352acf278672f1339e21da57b9f0b61d62d656aa787dd1ffebeb817303a',
@@ -305,7 +304,7 @@ describe('ADR 004 digest vectors (DEV-451)', () => {
     const tx = buildVectorTx()
 
     assertDigest(
-      sighash(tx, ALL, 0, PREVOUT_SCRIPT, undefined, ADR003_FLAGS),
+      sighash(tx, ALL, 0, PREVOUT_SCRIPT, undefined, REPLAY_FLAGS),
       'd7c9e838fb228236b72d683fc1e6d3d2d40ce77aad7a8edc422e01d85b7ffa99',
       'Legacy ALL without anchor',
       'legacy',
@@ -364,7 +363,7 @@ describe('ADR 004 digest vectors (DEV-451)', () => {
     )
   })
 
-  it('leaves the ADR 003 preimages byte-identical when no anchor is passed', () => {
+  it('leaves the preimages byte-identical when no anchor is passed', () => {
     const tx = buildVectorTx()
     const withoutOption = sighash(
       tx,
@@ -372,7 +371,7 @@ describe('ADR 004 digest vectors (DEV-451)', () => {
       0,
       PREVOUT_SCRIPT,
       satoshisBN,
-      ADR003_FLAGS,
+      REPLAY_FLAGS,
     )
     const withNull = sighash(
       tx,
@@ -380,7 +379,7 @@ describe('ADR 004 digest vectors (DEV-451)', () => {
       0,
       PREVOUT_SCRIPT,
       satoshisBN,
-      ADR003_FLAGS,
+      REPLAY_FLAGS,
       undefined,
       null,
     )
@@ -425,7 +424,7 @@ describe('SIGHASH_ALL rule under the anchor', () => {
             null,
             ANCHOR_HEX,
           ),
-        /chain anchor rule.*ADR 004.*SIGHASH_ALL/,
+        /chain anchor rule.*SIGHASH_ALL/,
         `sighash type ${sighashType} should be refused`,
       )
     }
@@ -1014,7 +1013,7 @@ describe('per-network chain anchor constants', () => {
     assert.notEqual(
       regtestDisplay,
       'd6393db8a867e934da37aa56bb5bc587f6e83c704ecec8f756ef70447f014de6',
-      'regtest anchor must not reproduce the anchorless ADR 003 digest',
+      'regtest anchor must not reproduce the anchorless digest',
     )
     // Deterministic: the same inputs give the same digest again.
     assert.deepEqual(
