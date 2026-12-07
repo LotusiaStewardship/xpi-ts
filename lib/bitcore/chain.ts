@@ -41,6 +41,27 @@ export const TESTNET_REPLAY_PROTECTION_ACTIVATION_TIME =
   REPLAY_PROTECTION_ACTIVATION_TIME - 21 * 24 * 60 * 60
 
 /**
+ * Mainnet split-marker activation: the median-time-past threshold at which
+ * lotusd begins requiring the ADR 004 chain anchor in every signature
+ * preimage. It rides the same 2nd Kings boundary as replay protection, so
+ * the value coincides with {@link REPLAY_PROTECTION_ACTIVATION_TIME}, but
+ * the two rules are distinct: a signature can need the fork id while the
+ * anchor is not yet required on networks where the instants differ.
+ *
+ * Reference: lotusd/src/chainparams.cpp (splitMarkerActivationTime)
+ */
+export const SPLIT_MARKER_ACTIVATION_TIME = 1797886200
+
+/**
+ * Testnet split-marker activation, ahead of mainnet so wallets can rehearse
+ * the chain-anchor boundary. Note it is NOT the testnet replay-protection
+ * instant: testnet activates the fork id 21 days ahead of mainnet but the
+ * chain anchor only 12 days ahead, so between the two thresholds testnet
+ * signatures must pin the fork id yet stay unanchored.
+ */
+export const TESTNET_SPLIT_MARKER_ACTIVATION_TIME = 1796849400
+
+/**
  * How long past the activation timestamp the automatic policy waits before
  * signing with the chain fork id.
  *
