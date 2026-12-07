@@ -19,6 +19,8 @@
  * Vectors: lotusd src/test/chain_anchor_tests.cpp (DEV-451)
  */
 
+import { readFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
 import { describe, it } from 'node:test'
 import assert from 'node:assert'
 import {
@@ -52,7 +54,7 @@ import { ScriptFlags } from '../../lib/bitcore/script/interpreter/types.js'
 const REPLAY_FLAGS =
   ScriptFlags.ENABLE_SIGHASH_FORKID | ScriptFlags.ENABLE_REPLAY_PROTECTION
 const ADR003_FLAGS = REPLAY_FLAGS
-const ADR004_FLAGS = REPLAY_FLAGS | ScriptFlags.ENABLE_CHAIN_ANCHOR
+const CHAIN_ANCHOR_TEST_FLAGS = REPLAY_FLAGS | ScriptFlags.ENABLE_CHAIN_ANCHOR
 
 // ─── The DEV-451 digest-vector fixture ────────────────────────────
 
@@ -163,7 +165,7 @@ describe('ADR 004 digest vectors (DEV-451)', () => {
         0,
         PREVOUT_SCRIPT,
         satoshisBN,
-        ADR004_FLAGS,
+        CHAIN_ANCHOR_TEST_FLAGS,
         undefined,
         ANCHOR_HEX,
       ),
@@ -192,7 +194,7 @@ describe('ADR 004 digest vectors (DEV-451)', () => {
         0,
         PREVOUT_SCRIPT,
         satoshisBN,
-        ADR004_FLAGS,
+        CHAIN_ANCHOR_TEST_FLAGS,
         undefined,
         ANCHOR_HEX,
       ),
@@ -218,7 +220,7 @@ describe('ADR 004 digest vectors (DEV-451)', () => {
         0,
         PREVOUT_SCRIPT,
         satoshisBN,
-        ADR004_FLAGS,
+        CHAIN_ANCHOR_TEST_FLAGS,
         null,
         ANCHOR_HEX,
       ),
@@ -248,7 +250,7 @@ describe('ADR 004 digest vectors (DEV-451)', () => {
         0,
         PREVOUT_SCRIPT,
         satoshisBN,
-        ADR004_FLAGS,
+        CHAIN_ANCHOR_TEST_FLAGS,
         null,
         ANCHOR_HEX,
       ),
@@ -286,7 +288,7 @@ describe('ADR 004 digest vectors (DEV-451)', () => {
         0,
         PREVOUT_SCRIPT,
         satoshisBN,
-        ADR004_FLAGS,
+        CHAIN_ANCHOR_TEST_FLAGS,
         execData,
         ANCHOR_HEX,
       ),
@@ -315,7 +317,7 @@ describe('ADR 004 digest vectors (DEV-451)', () => {
         0,
         PREVOUT_SCRIPT,
         undefined,
-        ADR004_FLAGS,
+        CHAIN_ANCHOR_TEST_FLAGS,
         undefined,
         ANCHOR_HEX,
       ),
@@ -333,7 +335,7 @@ describe('ADR 004 digest vectors (DEV-451)', () => {
       0,
       PREVOUT_SCRIPT,
       satoshisBN,
-      ADR004_FLAGS,
+      CHAIN_ANCHOR_TEST_FLAGS,
       undefined,
       ANCHOR_HEX,
     )
@@ -343,7 +345,7 @@ describe('ADR 004 digest vectors (DEV-451)', () => {
       0,
       PREVOUT_SCRIPT,
       satoshisBN,
-      ADR004_FLAGS,
+      CHAIN_ANCHOR_TEST_FLAGS,
       undefined,
       chainAnchorToInternal(ANCHOR_HEX),
     )
@@ -419,7 +421,7 @@ describe('SIGHASH_ALL rule under the anchor', () => {
             0,
             PREVOUT_SCRIPT,
             satoshisBN,
-            ADR004_FLAGS,
+            CHAIN_ANCHOR_TEST_FLAGS,
             null,
             ANCHOR_HEX,
           ),
@@ -489,7 +491,7 @@ describe('SIGHASH_ALL rule under the anchor', () => {
             0,
             PREVOUT_SCRIPT,
             satoshisBN,
-            ADR004_FLAGS,
+            CHAIN_ANCHOR_TEST_FLAGS,
             execData,
             ANCHOR_HEX,
           ),
@@ -740,15 +742,73 @@ describe('split marker output', () => {
     assert.equal(tx.getSerializationError({ disableIsFullySigned: true }), null)
   })
 
-  it('pins a marker last when sortOutputs is given a reordering', () => {
-    // sortOutputs pins a marker to the end after the sort; the pre-existing
-    // positional check in _newOutputOrder rejects real reorderings, so this
-    // exercises the pinning with an identity permutation only.
+  it('applies a requested sortOutputs ordering with the marker pinned last', () => {
+    // sortOutputs must APPLY a requested ordering (a genuine reorder used
+    // to throw 'Invalid sorting' from _newOutputOrder) while the split
+    // marker stays vout's last element under any ordering.
     const tx = buildVectorTx()
-    tx.sortOutputs(outputs => [...outputs])
+    // A real reorder: [50M, 40M, marker] -> [40M, 50M, marker].
+    tx.sortOutputs(outputs => {
+      const copy = [...outputs]
+      copy.sort(
+        (first, second) =>
+          (first.satoshis ?? 0) - (second.satoshis ?? 0),
+      )
+      return copy
+    })
+    assert.deepEqual(
+      tx.outputs.map(output => output.satoshis),
+      [40000000, 50000000, -2],
+    )
+    assert.ok(tx.outputs[tx.outputs.length - 1].isSplitMarker())
+    // The reordered transaction serializes with the marker last.
+    const decoded = new Transaction(tx.toBuffer())
+    assert.deepEqual(
+      decoded.outputs.map(output => output.satoshis),
+      [40000000, 50000000, -2],
+    )
+    assert.ok(decoded.outputs[decoded.outputs.length - 1].isSplitMarker())
+  })
+
+  it('sorts a marker transaction in BIP69 order without throwing (tx.sort)', () => {
+    // BIP69: one input, so tx.sort() is a pure output sort; the marker
+    // stays last and the sort of a marker transaction must not throw.
+    const tx = buildVectorTx()
+    tx.sort()
+    assert.deepEqual(
+      tx.outputs.map(output => output.satoshis),
+      [40000000, 50000000, -2],
+    )
     assert.ok(tx.outputs[tx.outputs.length - 1].isSplitMarker())
     const decoded = new Transaction(tx.toBuffer())
     assert.ok(decoded.outputs[decoded.outputs.length - 1].isSplitMarker())
+  })
+
+  it('shuffleOutputs keeps the marker last and the same outputs', () => {
+    const tx = buildVectorTx()
+    const before = tx.outputs.map(output => output.satoshis)
+    const sortedBefore = [...before].sort((a, b) => a - b)
+    for (let round = 0; round < 10; round++) {
+      tx.shuffleOutputs()
+      const after = tx.outputs.map(output => output.satoshis)
+      assert.equal(after.length, before.length)
+      // The same three outputs, in whatever order the shuffle chose.
+      assert.deepEqual(
+        [...after].sort((a, b) => a - b),
+        sortedBefore,
+      )
+      // The marker is vout's last element under any shuffle.
+      assert.equal(after[after.length - 1], -2)
+      assert.ok(tx.outputs[tx.outputs.length - 1].isSplitMarker())
+    }
+  })
+
+  it('keeps the same-elements guard: dropping an output still throws', () => {
+    const tx = buildVectorTx()
+    assert.throws(
+      () => tx.sortOutputs(outputs => outputs.slice(0, outputs.length - 1)),
+      /Invalid sorting/,
+    )
   })
 
   it('exposes the marker constants', () => {
@@ -941,7 +1001,7 @@ describe('per-network chain anchor constants', () => {
       0,
       PREVOUT_SCRIPT,
       satoshisBN,
-      ADR004_FLAGS,
+      CHAIN_ANCHOR_TEST_FLAGS,
       undefined,
       REGTEST_CHAIN_ANCHOR_HEX,
     )
@@ -964,7 +1024,7 @@ describe('per-network chain anchor constants', () => {
         0,
         PREVOUT_SCRIPT,
         satoshisBN,
-        ADR004_FLAGS,
+        CHAIN_ANCHOR_TEST_FLAGS,
         undefined,
         REGTEST_CHAIN_ANCHOR_HEX,
       ),
@@ -1192,5 +1252,150 @@ describe('MuSig2 session under the chain anchor', () => {
       !partialAnchored.eq(partialAnchorless),
       'the same session must sign differently once the anchor is set',
     )
+  })
+})
+
+// ─── Vendored conformance vector file ─────────────────────────────
+
+describe('vendored conformance vector file', () => {
+  // Vendored verbatim from the canonical copy in the private monorepo
+  // (docs/conformance/split-marker-chain-anchor-vectors.json). The SHA-256
+  // below is the monorepo-published hash; any change to the canonical file
+  // must be re-vendored and re-pinned here.
+  const VECTORS_PATH = new URL(
+    '../vectors/split-marker-chain-anchor-vectors.json',
+    import.meta.url,
+  )
+  const VECTORS_SHA256 =
+    'ed230402df4ea48cbda891b64ce7c98a77cff8f01f66e44330a03469d848b575'
+
+  const fileBytes = readFileSync(VECTORS_PATH)
+  const vectors = JSON.parse(fileBytes.toString('utf8'))
+
+  it('matches the monorepo-published SHA-256 byte for byte', () => {
+    const hash = createHash('sha256').update(fileBytes).digest('hex')
+    assert.equal(hash, VECTORS_SHA256)
+  })
+
+  it('pins the same fixture the digest-vector tests use', () => {
+    const fixture = vectors.fixture
+    assert.equal(fixture.version, 2)
+    assert.equal(fixture.inputs.length, 1)
+    assert.equal(fixture.inputs[0].prevout_txid, PREV_TXID_HEX)
+    assert.equal(fixture.inputs[0].prevout_index, 0)
+    assert.equal(
+      fixture.inputs[0].prevout_script_hex,
+      PREVOUT_SCRIPT.toBuffer().toString('hex'),
+    )
+    assert.equal(fixture.inputs[0].amount_sats, INPUT_AMOUNT)
+    assert.equal(fixture.inputs[0].sequence, '0xffffffff')
+    assert.deepEqual(
+      fixture.outputs.map((output: { value_sats: number }) => output.value_sats),
+      [50000000, 40000000, -2],
+    )
+    assert.equal(fixture.outputs[2].script_hex, SPLIT_MARKER_SCRIPT_HEX)
+    assert.equal(fixture.locktime, 0)
+  })
+
+  it('carries every digest pinned by the digest-vector tests (constants cross-check)', () => {
+    // The twelve DEV-451 digests, exactly as asserted inline above.
+    const pinned: Record<string, string> = {
+      'bip143-all-forkid-without-anchor':
+        'd6393db8a867e934da37aa56bb5bc587f6e83c704ecec8f756ef70447f014de6',
+      'bip143-all-forkid-with-anchor':
+        '78344d898c9ea04c5ca6d7f6bd5d97578cc648cb47d43632e36ad6236944396c',
+      'bip143-all-forkid-acp-without-anchor':
+        '311438a003b3a4755667226cd1768e60385ee6be9a0013b1fb729564d630839b',
+      'bip143-all-forkid-acp-with-anchor':
+        '0234c1b52c522fb1d6de324265b1eae89352c4e64f925c7702feae15d0cb9bca',
+      'lotus-all-without-anchor':
+        '85274f3a10316a3f5437ce5a54a55052bd36adb09ed8323c255d7b3cb03daff6',
+      'lotus-all-with-anchor':
+        'dd46aecfa890c7cbdcbcef1922df9a7de29ade408acd7a06d942d6082b30dd73',
+      'lotus-all-acp-without-anchor':
+        'd6148f5dcfbde21db0f23b7bb8f89b4116642ec8abdb612be51864203185268d',
+      'lotus-all-acp-with-anchor':
+        'f2c0e3456e0c51e366185a697f4efea6dd65e1b72582b0e3b32975a3ea55fda8',
+      'lotus-taproot-all-without-anchor':
+        '150ea352acf278672f1339e21da57b9f0b61d62d656aa787dd1ffebeb817303a',
+      'lotus-taproot-all-with-anchor':
+        'd412879cfe0d1d6d6c2906b50ce5e780b3add847d380f25f459844d2e86bd8f8',
+      'legacy-all-without-anchor':
+        'd7c9e838fb228236b72d683fc1e6d3d2d40ce77aad7a8edc422e01d85b7ffa99',
+      'legacy-all-with-anchor':
+        '459b36965876c23fb2b5df95be70d207e7e24114b96a699a403f71d420a2451a',
+    }
+    assert.equal(vectors.vectors.length, Object.keys(pinned).length)
+    for (const vector of vectors.vectors) {
+      assert.equal(
+        vector.digest_display,
+        pinned[vector.id],
+        `vector ${vector.id} disagrees with the pinned constant`,
+      )
+    }
+  })
+
+  it('reproduces every vector by recomputing the digest from the file', () => {
+    // The full conformance check: the file's own sighash-type encodings,
+    // anchors and exec data feed this SDK's sighash over the same fixture,
+    // and each digest must come out equal to digest_display. Legacy returns
+    // its digest already in display order; the BIP143 and LOTUS serializers
+    // return internal order, so their buffers must equal the display form
+    // reversed.
+    const types = vectors.sighash_types
+    const anchorHex = vectors.anchors.mainnet.hex_display
+    assert.equal(anchorHex, ANCHOR_HEX)
+
+    const encodedType = (vector: {
+      algorithm: string
+      anyonecanpay: boolean
+    }): number => {
+      let encoding: string
+      if (vector.algorithm === 'legacy') {
+        encoding = types.legacy_all
+      } else if (vector.algorithm === 'bip143') {
+        encoding = vector.anyonecanpay ? types.all_forkid_acp : types.all_forkid
+      } else {
+        encoding = vector.anyonecanpay ? types.all_lotus_acp : types.all_lotus
+      }
+      return parseInt(encoding, 16)
+    }
+
+    for (const vector of vectors.vectors) {
+      const execData =
+        vector.algorithm === 'lotus_taproot'
+          ? {
+              executedScriptHash: Buffer.from(
+                vector.exec_data.executed_script_hex,
+                'hex',
+              ),
+              codeseparatorPos: parseInt(
+                vector.exec_data.codeseparator_pos,
+                16,
+              ),
+            }
+          : vector.algorithm === 'lotus'
+            ? null
+            : undefined
+      const digest = sighash(
+        buildVectorTx(),
+        encodedType(vector),
+        0,
+        PREVOUT_SCRIPT,
+        new BN(INPUT_AMOUNT),
+        CHAIN_ANCHOR_TEST_FLAGS,
+        execData,
+        vector.gate === 'with_anchor' ? anchorHex : null,
+      )
+      const display =
+        vector.algorithm === 'legacy'
+          ? digest.toString('hex')
+          : Buffer.from(digest).reverse().toString('hex')
+      assert.equal(
+        display,
+        vector.digest_display,
+        `vector ${vector.id} does not reproduce`,
+      )
+    }
   })
 })

@@ -2142,9 +2142,15 @@ export class Transaction {
   }
 
   private _newOutputOrder(newOutputs: Output[]): Transaction {
+    // The requested order is a permutation of the same output objects:
+    // reordering is the point of sortOutputs and shuffleOutputs, so what
+    // must hold is the same element set (no drop, no duplicate, no
+    // substitute) — not the same order. The split marker pin (ADR 004,
+    // rule 1) happens in sortOutputs before this check, so the marker stays
+    // last under any ordering.
     const isInvalidSorting =
       this.outputs.length !== newOutputs.length ||
-      this.outputs.some((output, index) => output !== newOutputs[index])
+      this.outputs.some(output => !newOutputs.includes(output))
 
     if (isInvalidSorting) {
       throw new BitcoreError(
