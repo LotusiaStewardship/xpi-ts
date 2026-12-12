@@ -14,11 +14,7 @@ import { PrivateKey } from '../privatekey'
 import { PublicKey } from '../publickey'
 import { Transaction } from './transaction'
 import { Input } from './input'
-import {
-  CHAIN_FORK_ID,
-  CHAIN_FORK_ID_HEX,
-  type ForkId,
-} from '../chain'
+import { CHAIN_FORK_ID, CHAIN_FORK_ID_HEX, type ForkId } from '../chain'
 import type { Buffer } from 'buffer/'
 
 export interface TransactionLike {
@@ -121,9 +117,7 @@ export function chainAnchorToInternal(
     )
   }
   if (anchor.length !== 32) {
-    throw new Error(
-      `chainAnchor must be 32 bytes, got ${anchor.length}`,
-    )
+    throw new Error(`chainAnchor must be 32 bytes, got ${anchor.length}`)
   }
   if (typeof chainAnchor === 'string') {
     // Display (RPC) order; the preimage carries internal byte order.
@@ -142,8 +136,7 @@ export function chainAnchorToInternal(
 export function chainAnchorRuleRefusesSigHash(sighashType: number): boolean {
   const baseType = sighashType & 0x1f
   return (
-    baseType === Signature.SIGHASH_NONE ||
-    baseType === Signature.SIGHASH_SINGLE
+    baseType === Signature.SIGHASH_NONE || baseType === Signature.SIGHASH_SINGLE
   )
 }
 

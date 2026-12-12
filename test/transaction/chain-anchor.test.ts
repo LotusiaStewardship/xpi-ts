@@ -207,7 +207,15 @@ describe('split marker and chain anchor digest vectors', () => {
     const tx = buildVectorTx()
 
     assertDigest(
-      sighash(tx, ALL | LOTUS, 0, PREVOUT_SCRIPT, satoshisBN, REPLAY_FLAGS, null),
+      sighash(
+        tx,
+        ALL | LOTUS,
+        0,
+        PREVOUT_SCRIPT,
+        satoshisBN,
+        REPLAY_FLAGS,
+        null,
+      ),
       '85274f3a10316a3f5437ce5a54a55052bd36adb09ed8323c255d7b3cb03daff6',
       'LOTUS ALL|LOTUS without anchor',
       'preimage',
@@ -357,10 +365,7 @@ describe('split marker and chain anchor digest vectors', () => {
 
   it('refuses a chain anchor that is not 32 bytes', () => {
     assert.throws(() => chainAnchorToInternal('abcd'), /32 bytes/)
-    assert.throws(
-      () => chainAnchorToInternal(Buffer.alloc(31)),
-      /32 bytes/,
-    )
+    assert.throws(() => chainAnchorToInternal(Buffer.alloc(31)), /32 bytes/)
   })
 
   it('leaves the preimages byte-identical when no anchor is passed', () => {
@@ -452,18 +457,12 @@ describe('SIGHASH_ALL rule under the anchor', () => {
     tx.addSplitMarker()
     tx.chainAnchor(ANCHOR_HEX)
 
-    assert.throws(
-      () => tx.sign(key, ALL | NONE | FORKID),
-      /chain anchor rule/,
-    )
+    assert.throws(() => tx.sign(key, ALL | NONE | FORKID), /chain anchor rule/)
     assert.throws(
       () => tx.sign(key, ALL | SINGLE | FORKID),
       /chain anchor rule/,
     )
-    assert.throws(
-      () => tx.sign(key, NONE | ACP | FORKID),
-      /chain anchor rule/,
-    )
+    assert.throws(() => tx.sign(key, NONE | ACP | FORKID), /chain anchor rule/)
     // Without the anchor the pre-gate behavior is unchanged.
     tx.chainAnchor(null)
     assert.doesNotThrow(() => tx.sign(key, ALL | SINGLE | FORKID))
@@ -480,8 +479,7 @@ describe('SIGHASH_ALL rule under the anchor', () => {
       ALL | LOTUS | ACP,
     ]
     for (const sighashType of accepted) {
-      const execData =
-        (sighashType & 0x60) === LOTUS ? null : undefined
+      const execData = (sighashType & 0x60) === LOTUS ? null : undefined
       assert.doesNotThrow(
         () =>
           sighash(
@@ -535,14 +533,14 @@ describe('split marker output', () => {
           script: p2pkh(Array(20).fill(0x01)),
         }),
     )
-    assert.throws(
-      () => new Output({ satoshis: -3, script: MARKER_SCRIPT() }),
-    )
+    assert.throws(() => new Output({ satoshis: -3, script: MARKER_SCRIPT() }))
     // The string form of the marker value is accepted like the number.
     assert.doesNotThrow(
       () => new Output({ satoshis: '-2', script: MARKER_SCRIPT() }),
     )
-    assert.ok(new Output({ satoshis: -2, script: MARKER_SCRIPT() }).isSplitMarker())
+    assert.ok(
+      new Output({ satoshis: -2, script: MARKER_SCRIPT() }).isSplitMarker(),
+    )
     // Any other negative value is refused at construction, marker script or not.
     assert.throws(() => new Output({ satoshis: -1, script: MARKER_SCRIPT() }))
   })
@@ -563,7 +561,9 @@ describe('split marker output', () => {
       decoded
         .toBuffer()
         .toString('hex')
-        .includes('feffffffffffffff1976a9143cef0aa1e78a891f8aa34e08831605e085fbc67488ac'),
+        .includes(
+          'feffffffffffffff1976a9143cef0aa1e78a891f8aa34e08831605e085fbc67488ac',
+        ),
     )
   })
 
@@ -609,8 +609,7 @@ describe('split marker output', () => {
       /split marker/,
     )
     // Every other negative value on the marker script is refused here too.
-    const negativeOne =
-      'ffffffffffffffff' + '19' + SPLIT_MARKER_SCRIPT_HEX
+    const negativeOne = 'ffffffffffffffff' + '19' + SPLIT_MARKER_SCRIPT_HEX
     assert.throws(
       () =>
         Output.fromBufferReader(
@@ -681,10 +680,7 @@ describe('split marker output', () => {
     tx.addSplitMarker()
 
     const before = tx.toBuffer().toString('hex')
-    assert.throws(
-      () => tx.addSplitMarker(),
-      /already carries a split marker/,
-    )
+    assert.throws(() => tx.addSplitMarker(), /already carries a split marker/)
     // The second call leaves the transaction untouched.
     assert.equal(tx.outputs.length, 2)
     assert.equal(tx.toBuffer().toString('hex'), before)
@@ -695,7 +691,10 @@ describe('split marker output', () => {
     const decoded = new Transaction(tx.toBuffer())
     // Move the marker to the front by hand.
     decoded.outputs.unshift(decoded.outputs.pop()!)
-    assert.throws(() => decoded._checkSplitMarkerShape(), /bad-txns-split-marker/)
+    assert.throws(
+      () => decoded._checkSplitMarkerShape(),
+      /bad-txns-split-marker/,
+    )
   })
 
   it('excludes the marker from value sums and fee math', () => {
@@ -725,10 +724,7 @@ describe('split marker output', () => {
 
     assert.equal(tx.outputs.length, 2)
     assert.ok(tx.outputs[1].isSplitMarker())
-    assert.throws(
-      () => tx.addSplitMarker(),
-      /must be the last output/,
-    )
+    assert.throws(() => tx.addSplitMarker(), /must be the last output/)
     // Appending anything after a marker is refused.
     assert.throws(
       () => tx.to(key.toAddress('regtest'), 1000),
@@ -750,8 +746,7 @@ describe('split marker output', () => {
     tx.sortOutputs(outputs => {
       const copy = [...outputs]
       copy.sort(
-        (first, second) =>
-          (first.satoshis ?? 0) - (second.satoshis ?? 0),
+        (first, second) => (first.satoshis ?? 0) - (second.satoshis ?? 0),
       )
       return copy
     })
@@ -813,7 +808,9 @@ describe('split marker output', () => {
   it('exposes the marker constants', () => {
     assert.equal(SPLIT_MARKER_SATOSHIS, -2)
     assert.equal(SPLIT_MARKER_SCRIPT_HEX.length, 50)
-    assert.ok(isSplitMarkerScriptBuffer(Buffer.from(SPLIT_MARKER_SCRIPT_HEX, 'hex')))
+    assert.ok(
+      isSplitMarkerScriptBuffer(Buffer.from(SPLIT_MARKER_SCRIPT_HEX, 'hex')),
+    )
     assert.ok(!isSplitMarkerScriptBuffer(Buffer.alloc(25)))
   })
 
@@ -965,15 +962,19 @@ describe('per-network chain anchor constants', () => {
   it('pins the testnet anchor to the testnet genesis block', () => {
     // lotusd/src/chainparams.cpp, testnet consensus.hashGenesisBlock assert.
     assert.equal(TESTNET_CHAIN_ANCHOR_HEIGHT, 0)
-    assert.equal(TESTNET_CHAIN_ANCHOR_HEX,
-      '00000000080a6c9633aae9d24b9acda10d7e6b028e7aa714069798d18ca7bad1')
+    assert.equal(
+      TESTNET_CHAIN_ANCHOR_HEX,
+      '00000000080a6c9633aae9d24b9acda10d7e6b028e7aa714069798d18ca7bad1',
+    )
   })
 
   it('pins the regtest anchor to the regtest genesis block', () => {
     // lotusd/src/chainparams.cpp, regtest consensus.hashGenesisBlock assert.
     assert.equal(REGTEST_CHAIN_ANCHOR_HEIGHT, 0)
-    assert.equal(REGTEST_CHAIN_ANCHOR_HEX,
-      '106050de32db2a668422cc34aa0f96d739d4189b8e5d6e763deeca527bba9c9f')
+    assert.equal(
+      REGTEST_CHAIN_ANCHOR_HEX,
+      '106050de32db2a668422cc34aa0f96d739d4189b8e5d6e763deeca527bba9c9f',
+    )
   })
 
   it('pins the mainnet anchor to its exact internal-order preimage bytes', () => {
@@ -1056,9 +1057,7 @@ describe('per-network chain anchor constants', () => {
     })
     assert.ok(
       tx.verifySignature(
-        Signature.fromTxFormat(
-          Buffer.from(tx.inputs[0].script.chunks[0].buf!),
-        ),
+        Signature.fromTxFormat(Buffer.from(tx.inputs[0].script.chunks[0].buf!)),
         key.publicKey,
         0,
         prevScript,
@@ -1110,9 +1109,7 @@ describe('per-network chain anchor constants', () => {
     })
     assert.ok(
       tx.verifySignature(
-        Signature.fromTxFormat(
-          Buffer.from(tx.inputs[0].script.chunks[0].buf!),
-        ),
+        Signature.fromTxFormat(Buffer.from(tx.inputs[0].script.chunks[0].buf!)),
         key.publicKey,
         0,
         prevScript,
@@ -1289,7 +1286,9 @@ describe('vendored conformance vector file', () => {
     assert.equal(fixture.inputs[0].amount_sats, INPUT_AMOUNT)
     assert.equal(fixture.inputs[0].sequence, '0xffffffff')
     assert.deepEqual(
-      fixture.outputs.map((output: { value_sats: number }) => output.value_sats),
+      fixture.outputs.map(
+        (output: { value_sats: number }) => output.value_sats,
+      ),
       [50000000, 40000000, -2],
     )
     assert.equal(fixture.outputs[2].script_hex, SPLIT_MARKER_SCRIPT_HEX)

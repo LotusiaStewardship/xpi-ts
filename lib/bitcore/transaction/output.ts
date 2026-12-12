@@ -32,10 +32,7 @@ export const SPLIT_MARKER_SCRIPT_HEX =
  * The marker value as it serializes: -2 in two's-complement little-endian
  * int64 — the least significant byte (0xfe) first, then seven 0xff bytes.
  */
-const SPLIT_MARKER_VALUE_BYTES = BufferUtil.from(
-  'feffffffffffffff',
-  'hex',
-)
+const SPLIT_MARKER_VALUE_BYTES = BufferUtil.from('feffffffffffffff', 'hex')
 
 /**
  * Whether a script buffer is exactly the split marker scriptPubKey.
@@ -295,8 +292,7 @@ export class Output {
   isValid(): boolean {
     return (
       (this.isSplitMarker() ||
-        (this.satoshis >= 0 &&
-          this.satoshis <= 21000000 * 1000000)) && // Max 21M XPI per output
+        (this.satoshis >= 0 && this.satoshis <= 21000000 * 1000000)) && // Max 21M XPI per output
       this._scriptBuffer.length > 0
     )
   }
@@ -385,8 +381,7 @@ export class Output {
     const valueBytes = br.read(8)
     const negative = (valueBytes[7] & 0x80) !== 0
     const size = br.readVarintNum()
-    const scriptBuffer =
-      size !== 0 ? br.read(size) : BufferUtil.from([])
+    const scriptBuffer = size !== 0 ? br.read(size) : BufferUtil.from([])
 
     if (!negative) {
       return new Output({
