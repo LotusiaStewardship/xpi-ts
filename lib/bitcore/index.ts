@@ -9,9 +9,17 @@ export {
   CHAIN_FORK_ID_HEX,
   REPLAY_PROTECTION_ACTIVATION_TIME,
   TESTNET_REPLAY_PROTECTION_ACTIVATION_TIME,
+  SPLIT_MARKER_ACTIVATION_TIME,
+  TESTNET_SPLIT_MARKER_ACTIVATION_TIME,
   REPLAY_PROTECTION_ACTIVATION_MARGIN,
   chainForkIdAt,
   resolveForkId,
+  MAINNET_CHAIN_ANCHOR_HEIGHT,
+  MAINNET_CHAIN_ANCHOR_HEX,
+  TESTNET_CHAIN_ANCHOR_HEIGHT,
+  TESTNET_CHAIN_ANCHOR_HEX,
+  REGTEST_CHAIN_ANCHOR_HEIGHT,
+  REGTEST_CHAIN_ANCHOR_HEX,
   type ForkId,
   type ForkIdPolicy,
 } from './chain.js'
@@ -155,7 +163,17 @@ export {
   DEFAULT_SIGN_FLAGS,
   SIGHASH_SINGLE_BUG,
   BITS_64_ON,
+  CHAIN_ANCHOR_SIGHASH_REFUSAL,
+  chainAnchorRuleRefusesSigHash,
+  chainAnchorToInternal,
 } from './transaction/sighash.js'
+
+// Split marker constants (ADR 004, rule 1)
+export {
+  SPLIT_MARKER_SATOSHIS,
+  SPLIT_MARKER_SCRIPT_HEX,
+  isSplitMarkerScriptBuffer,
+} from './transaction/output.js'
 
 // Taproot modules
 export {
@@ -287,3 +305,5 @@ export type {
   LotusExecutionData,
   TransactionLike,
 } from './transaction/sighash.js'
+
+export type { SignOptions } from './transaction/transaction.js'

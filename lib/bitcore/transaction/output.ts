@@ -11,6 +11,41 @@ import { Opcode } from '../opcode.js'
 
 const MAX_SAFE_INTEGER = 0x1fffffffffffff
 
+/**
+ * The split marker value (ADR 004, rule 1): the only negative value an
+ * output may carry, chosen because `CTxOut::SetNull()` uses -1.
+ *
+ * Reference: lotusd/src/consensus/split_marker.h (SPLIT_MARKER_VALUE)
+ */
+export const SPLIT_MARKER_SATOSHIS = -2
+
+/**
+ * The split marker scriptPubKey (ADR 004, rule 1): P2PKH of
+ * HASH160("the chain's split block marker string"), hex encoded.
+ *
+ * Reference: lotusd/src/consensus/split_marker.h (SplitMarkerScript)
+ */
+export const SPLIT_MARKER_SCRIPT_HEX =
+  '76a9143cef0aa1e78a891f8aa34e08831605e085fbc67488ac'
+
+/**
+ * The marker value as it serializes: -2 in two's-complement little-endian
+ * int64 — the least significant byte (0xfe) first, then seven 0xff bytes.
+ */
+const SPLIT_MARKER_VALUE_BYTES = BufferUtil.from('feffffffffffffff', 'hex')
+
+/**
+ * Whether a script buffer is exactly the split marker scriptPubKey.
+ *
+ * Reference: lotusd/src/consensus/split_marker.h (IsSplitMarkerScript)
+ */
+export function isSplitMarkerScriptBuffer(scriptBuffer: Buffer): boolean {
+  return (
+    scriptBuffer.length === SPLIT_MARKER_SCRIPT_HEX.length / 2 &&
+    scriptBuffer.toString('hex') === SPLIT_MARKER_SCRIPT_HEX
+  )
+}
+
 export interface OutputData {
   satoshis?: number | bigint | BN | string
   script?: Script | Buffer | string
@@ -35,15 +70,8 @@ export class Output {
 
   constructor(args: OutputData) {
     if (typeof args === 'object' && args !== null) {
-      // Handle satoshis
-      if (args.satoshis !== undefined) {
-        this.satoshis = this._parseSatoshis(args.satoshis)
-      } else {
-        this.satoshis = 0
-        this._satoshisBN = new BN(0)
-      }
-
-      // Handle script - match reference logic
+      // Resolve the script first: whether -2 satoshis is legal depends on
+      // the output carrying the split marker script (ADR 004, rule 1).
       if (BufferUtil.isBuffer(args.script)) {
         this._scriptBuffer = args.script
       } else if (args.scriptBuffer !== undefined) {
@@ -52,6 +80,14 @@ export class Output {
         this.setScript(args.script)
       } else {
         this._scriptBuffer = BufferUtil.alloc(0)
+      }
+
+      // Handle satoshis
+      if (args.satoshis !== undefined) {
+        this.satoshis = this._parseSatoshis(args.satoshis)
+      } else {
+        this.satoshis = 0
+        this._satoshisBN = new BN(0)
       }
     } else {
       throw new TypeError('Unrecognized argument for Output')
@@ -65,35 +101,69 @@ export class Output {
 
   /**
    * Parse satoshis from various input types
+   *
+   * The split marker (ADR 004, rule 1) is the only negative value allowed:
+   * exactly -2 satoshis on the exact marker script. Every other negative
+   * value is refused, marker script or not.
    */
   private _parseSatoshis(value: number | bigint | BN | string): number {
     if (value instanceof BN) {
+      if (value.isNeg()) {
+        return this._parseMarkerSatoshis(value.toNumber(), value)
+      }
       this._satoshisBN = value
       return value.toNumber()
     } else if (typeof value === 'string') {
       const num = parseInt(value)
-      Preconditions.checkArgument(
-        JSUtil.isNaturalNumber(num),
-        'Output satoshis is not a natural number',
-      )
+      this._checkSatoshisOrMarker(num)
       this._satoshisBN = new BN(num)
       return num
     } else if (typeof value === 'bigint') {
       const num = Number(value)
-      Preconditions.checkArgument(
-        JSUtil.isNaturalNumber(num),
-        'Output satoshis is not a natural number',
-      )
+      this._checkSatoshisOrMarker(num)
       this._satoshisBN = new BN(num)
       return num
     } else {
-      Preconditions.checkArgument(
-        JSUtil.isNaturalNumber(value),
-        'Output satoshis is not a natural number',
-      )
+      this._checkSatoshisOrMarker(value)
       this._satoshisBN = new BN(value)
       return value
     }
+  }
+
+  /**
+   * Check a numeric satoshi value, admitting the split marker (-2 on the
+   * marker script) and refusing every other negative value.
+   */
+  private _checkSatoshisOrMarker(num: number): void {
+    if (num < 0) {
+      this._parseMarkerSatoshis(num)
+      return
+    }
+    Preconditions.checkArgument(
+      JSUtil.isNaturalNumber(num),
+      'Output satoshis is not a natural number',
+    )
+  }
+
+  /**
+   * Accept a negative satoshi value only when it is the split marker: -2
+   * satoshis on the exact marker script.
+   *
+   * Reference: lotusd/src/consensus/tx_check.cpp (CheckTransactionCommon)
+   */
+  private _parseMarkerSatoshis(num: number, bn?: BN): number {
+    if (
+      num === SPLIT_MARKER_SATOSHIS &&
+      isSplitMarkerScriptBuffer(this._scriptBuffer)
+    ) {
+      this._satoshisBN = bn ?? new BN(num)
+      return num
+    }
+    throw new Error(
+      'Output satoshis is not a natural number: the split marker ' +
+        'is the only negative value an output may carry, and it must be ' +
+        'exactly -2 satoshis on the split marker script',
+    )
   }
 
   /**
@@ -107,6 +177,10 @@ export class Output {
    * Set the BN representation of satoshis
    */
   set satoshisBN(value: BN) {
+    if (value.isNeg()) {
+      this.satoshis = this._parseMarkerSatoshis(value.toNumber(), value)
+      return
+    }
     this._satoshisBN = value
     this.satoshis = value.toNumber()
     Preconditions.checkState(
@@ -188,12 +262,37 @@ export class Output {
   }
 
   /**
+   * Check if this output is a split marker output (ADR 004, rule 1): the
+   * exact marker script carrying exactly -2 satoshis.
+   *
+   * The transaction layer owns the remaining shape rules: the marker may
+   * only be the last output of a transaction, and it is excluded from value
+   * sums.
+   *
+   * Reference: lotusd/src/consensus/split_marker.h (IsSplitMarkerOutput)
+   */
+  isSplitMarker(): boolean {
+    return (
+      this.satoshis === SPLIT_MARKER_SATOSHIS &&
+      isSplitMarkerScriptBuffer(this._scriptBuffer)
+    )
+  }
+
+  /**
+   * Check if this output carries the split marker scriptPubKey, whatever
+   * its value (the value must still be -2 for the output to be a marker).
+   */
+  isSplitMarkerScript(): boolean {
+    return isSplitMarkerScriptBuffer(this._scriptBuffer)
+  }
+
+  /**
    * Check if this output is valid
    */
   isValid(): boolean {
     return (
-      this.satoshis >= 0 &&
-      this.satoshis <= 21000000 * 1000000 && // Max 21M XPI per output
+      (this.isSplitMarker() ||
+        (this.satoshis >= 0 && this.satoshis <= 21000000 * 1000000)) && // Max 21M XPI per output
       this._scriptBuffer.length > 0
     )
   }
@@ -207,6 +306,9 @@ export class Output {
 
   /**
    * Check if satoshis are invalid
+   *
+   * The split marker (-2 satoshis on the marker script, ADR 004 rule 1) is
+   * the only negative value that is not invalid.
    */
   invalidSatoshis(): string | false {
     if (this.satoshis > MAX_SAFE_INTEGER) {
@@ -215,7 +317,7 @@ export class Output {
     if (this.satoshis !== this._satoshisBN.toNumber()) {
       return 'transaction txout satoshis has corrupted value'
     }
-    if (this.satoshis < 0) {
+    if (this.satoshis < 0 && !this.isSplitMarker()) {
       return 'transaction txout negative'
     }
     return false
@@ -269,17 +371,39 @@ export class Output {
 
   /**
    * Create from buffer reader
+   *
+   * Values are int64 little-endian two's complement. A negative value is
+   * accepted only when it is the split marker: the bytes must be -2 and the
+   * script must be the exact marker script; every other negative value is
+   * refused here, as lotusd's CheckTransactionCommon refuses it.
    */
   static fromBufferReader(br: BufferReader): Output {
-    const obj: OutputData = {}
-    obj.satoshis = br.readUInt64LEBN()
+    const valueBytes = br.read(8)
+    const negative = (valueBytes[7] & 0x80) !== 0
     const size = br.readVarintNum()
-    if (size !== 0) {
-      obj.script = br.read(size)
-    } else {
-      obj.script = BufferUtil.from([])
+    const scriptBuffer = size !== 0 ? br.read(size) : BufferUtil.from([])
+
+    if (!negative) {
+      return new Output({
+        satoshis: new BN(BufferUtil.from(valueBytes), 'le'),
+        scriptBuffer,
+      })
     }
-    return new Output(obj)
+
+    if (
+      !valueBytes.equals(SPLIT_MARKER_VALUE_BYTES) ||
+      !isSplitMarkerScriptBuffer(scriptBuffer)
+    ) {
+      throw new Error(
+        'transaction txout negative: the split marker is the ' +
+          'only negative value an output may carry, and it must be exactly ' +
+          '-2 satoshis on the split marker script',
+      )
+    }
+    return new Output({
+      satoshis: new BN(-2),
+      scriptBuffer,
+    })
   }
 
   /**
@@ -287,7 +411,7 @@ export class Output {
    */
   toBuffer(): Buffer {
     const bw = new BufferWriter()
-    bw.writeUInt64LEBN(this._satoshisBN)
+    this._writeValueBytes(bw)
     bw.writeVarintNum(this._scriptBuffer.length)
     bw.write(this._scriptBuffer)
     return bw.concat()
@@ -300,11 +424,24 @@ export class Output {
     if (!writer) {
       writer = new BufferWriter()
     }
-    writer.writeUInt64LEBN(this._satoshisBN)
+    this._writeValueBytes(writer)
     const script = this._scriptBuffer
     writer.writeVarintNum(script.length)
     writer.write(script)
     return writer
+  }
+
+  /**
+   * Write the 8-byte value: the marker serializes as -2 in two's-complement
+   * little-endian int64 (`fffffffffffffffe`); everything else is an unsigned
+   * 64-bit little-endian amount.
+   */
+  private _writeValueBytes(writer: BufferWriter): void {
+    if (this.isSplitMarker()) {
+      writer.write(SPLIT_MARKER_VALUE_BYTES)
+    } else {
+      writer.writeUInt64LEBN(this._satoshisBN)
+    }
   }
 
   /**

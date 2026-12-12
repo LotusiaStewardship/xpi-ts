@@ -27,9 +27,11 @@ import {
   PrivateKey,
   REPLAY_PROTECTION_ACTIVATION_MARGIN,
   REPLAY_PROTECTION_ACTIVATION_TIME,
+  SPLIT_MARKER_ACTIVATION_TIME,
   Signature,
   Script,
   TESTNET_REPLAY_PROTECTION_ACTIVATION_TIME,
+  TESTNET_SPLIT_MARKER_ACTIVATION_TIME,
   TaprootInput,
   Transaction,
   buildKeyPathTaproot,
@@ -183,6 +185,22 @@ describe('chain fork id', () => {
       REPLAY_PROTECTION_ACTIVATION_TIME - 21 * 24 * 60 * 60,
     )
     assert.strictEqual(REPLAY_PROTECTION_ACTIVATION_MARGIN, 30 * 60)
+  })
+
+  it('should expose the split-marker activation instants per network', () => {
+    // Mainnet rides the same 2nd Kings boundary as replay protection
+    assert.strictEqual(
+      SPLIT_MARKER_ACTIVATION_TIME,
+      REPLAY_PROTECTION_ACTIVATION_TIME,
+    )
+    // Testnet activates the chain anchor only 12 days ahead of mainnet —
+    // earlier than the 21-day replay-protection offset, so the two gates
+    // split apart between the two thresholds
+    assert.strictEqual(TESTNET_SPLIT_MARKER_ACTIVATION_TIME, 1796849400)
+    assert.strictEqual(
+      TESTNET_SPLIT_MARKER_ACTIVATION_TIME,
+      SPLIT_MARKER_ACTIVATION_TIME - 12 * 24 * 60 * 60,
+    )
   })
 
   it('should switch to the chain id only after the safety margin', () => {

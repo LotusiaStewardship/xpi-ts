@@ -447,6 +447,7 @@ export class MuSig2Signer {
       transaction.signFlags(),
       // MuSig2 on taproot spends the key path, which commits no execdata.
       null,
+      transaction.getChainAnchor(),
     )
 
     // Normalize to 32 bytes
@@ -522,6 +523,7 @@ export class MuSig2Signer {
       transaction.signFlags(),
       // MuSig2 on taproot spends the key path, which commits no execdata.
       null,
+      transaction.getChainAnchor(),
     )
     const normalizedSighash = this._normalizeMessage(sighashBuffer)
 
